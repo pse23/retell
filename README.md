@@ -12,18 +12,18 @@ Import an EPUB or PDF. Retell splits it into chapters using the book's own conte
 
 Each session works through a checklist: the chapter map's key ideas and, in a full session, its skills. The tutor marks each one as it is covered, the page shows how many are done, and Make cards names anything still uncovered before it runs. Cards come from the session: every idea the tutor taught or checked gets cards, one fact per card, with a card for each reason the chapter gives. Each question starts with a prefix naming the chapter's field, has one right answer, and never mentions the book; each answer is the fact alone. Code checks the rules that can be checked exactly and sets aside any card that fails, with the reason, under Cards, Replaced. You keep, edit or discard the rest, then send them to Anki. The rules, and why each was chosen, are in `docs/card-guidance.md`; `npm run card-eval` runs the card writer on a synthetic chapter and session so a rule change can be checked before it reaches a real book.
 
-Write code opens an editor (CodeMirror) in place of the answer box. It highlights and indents Python, JavaScript, SQL, TypeScript, Go, Java, Rust and C/C++; Format tidies Python (Ruff), JavaScript (Prettier) and SQL; Run executes Python (Pyodide, standard library only), JavaScript and SQL (SQLite) in your browser, with a 10-second limit. Add to answer puts the code and what it printed into your message, so the tutor reasons from real output. Code in the conversation and the chapter text is highlighted and has an Edit and run button. Code runs in browser workers that may load Retell's own library files and nothing else: no network, and no access to Retell's API. Nothing runs on the server.
+Write code opens an editor (CodeMirror) in place of the answer box. It highlights and indents Python, JavaScript, SQL, TypeScript, Go, Java, Rust and C/C++; Format tidies Python (Ruff), JavaScript (Prettier) and SQL; Run executes Python (Pyodide, standard library only), JavaScript and SQL (SQLite) in your browser, with a 10-second limit. Add to answer puts the code and what it printed into your message, so the tutor reasons from real output. Code in the conversation and the chapter text is highlighted and has an Edit and run button. Code runs in a browser worker that can load only Retell's own library files, so it can't reach the network or Retell's API.
 
 A mention of a figure, such as Figure 1-18 or fig 1-18, is a chip wherever it appears: in the tutor's messages, in side answers, and in the chapter text. Hovering it shows the figure with its caption; clicking opens it full size, with a button to show it in the chapter. EPUB images are kept at import for this. A PDF's figures stay inside the PDF, so their chips show the caption and open the PDF at the page.
 
-Highlight text in the conversation or in Show the chapter, then right-click it. Ask about this answers a side question from the chapter's text in a separate call, so the tutor never sees it, the session's step does not move, and no cards come from it. Save as a note keeps the passage with a note of your own. Both land in Notes, on the session page for that chapter and on the Notes page for every book. On a touch screen, a bar with Ask and Note appears under the selection instead.
+Highlight text in the conversation or in Show the chapter, then right-click it. Ask about this answers a side question from the chapter's text, outside the session. Save as a note keeps the passage with a note of your own. Both land in Notes, on the session page for that chapter and on the Notes page for every book. On a touch screen, a bar with Ask and Note appears under the selection instead.
 
 The method follows the workplace examples in chapter 8 of *Make It Stick* (Brown, Roediger and McDaniel). Problems come before answers. Skills are taught tell, show, do, review against a standard. Exercises run test, feedback, correction. Earlier material is interleaved. Learning is also done by teaching, and conversations get rehearsed. It lives in `server/prompts.js`.
 
 ## Requirements
 
 - Node.js 22.13 or later
-- [Claude Code](https://code.claude.com), logged in with your Claude account. Retell runs `claude -p` on this machine, so it uses your existing subscription. It needs no API key, and it removes `ANTHROPIC_API_KEY` from what it passes to Claude Code so a stray key can't switch billing.
+- [Claude Code](https://code.claude.com), logged in with your Claude account. Retell runs `claude -p` on this machine, on your existing subscription. It strips `ANTHROPIC_API_KEY` from Claude Code's environment, so usage always bills to the subscription.
 - Anki, for review. Cards reach it in either of two ways, described below.
 
 ## Run it
@@ -53,7 +53,7 @@ Everything you create lives in `DATA_DIR`. Back that folder up to keep your hist
 
 ## Run it in Docker
 
-The image installs Claude Code itself. Inside a container there is no browser to log in with, so Claude Code signs in with a long-lived token from your subscription instead. That is still not an API key.
+The image installs Claude Code, which signs in with a long-lived token from your Claude subscription.
 
 1. On a machine where Claude Code is logged in, run `claude setup-token` and copy the token it prints.
 2. `cp env.example .env`, then put the token in `CLAUDE_CODE_OAUTH_TOKEN` and choose a `RETELL_PASSWORD`. Git ignores `.env`.
@@ -99,7 +99,7 @@ Logs carry ids, counts, durations, outcomes and error messages. They never conta
 
 Retell makes sure Anki has every card you keep. Send to Anki and Sync both ask Anki which of Retell's notes exist, put back any that are missing (deleted in Anki, or removed when a sync replaced Anki's collection with AnkiWeb's copy), and add new and edited cards. The count next to the buttons comes from Anki itself.
 
-Syncing with AnkiWeb runs in the background, so the page never waits on it. The page shows what the sync is doing and the result of the last one. When the Anki container and AnkiWeb have separate histories, AnkiWeb's copy wins and Retell puts its cards back and syncs again; the Anki container only ever holds Retell's cards, so nothing is lost. A sync that finishes the cards but not the media download counts as done, since the cards are on AnkiWeb.
+Syncing with AnkiWeb runs in the background, so the page never waits on it. The page shows what the sync is doing and the result of the last one. When the Anki container and AnkiWeb have separate histories, AnkiWeb's copy wins, then Retell adds back any of its cards that are missing and syncs again. A sync that finishes the cards but not the media download counts as done, since the cards are on AnkiWeb.
 
 **Download** gives you a text file for Anki's File > Import. It works anywhere. Each card carries a stable ID, so importing a later file updates cards you edited instead of duplicating them.
 
