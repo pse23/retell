@@ -1,0 +1,64 @@
+# Retell, plus an optional headless Anki for "Send to Anki".
+#
+#   cp env.example .env         # then fill it in
+#   docker compose up -d --build                      # Retell only
+#   docker compose --profile anki up -d --build       # Retell and Anki
+#
+# Retell is published on 127.0.0.1:4317 only. To reach it from elsewhere, put
+# it behind an HTTPS reverse proxy and set RETELL_PASSWORD.
+
+services:
+  retell:
+    build: .
+    image: retell:latest
+    ports:
+      - "127.0.0.1:4317:4317"
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?Run `claude setup-token` and put the token in .env}
+      RETELL_PASSWORD: ${RETELL_PASSWORD:-}
+      # The Anki container below, reached over the compose network.
+      RETELL_ANKI_URL: http://anki:8765/api
+    volumes:
+      - retell-data:/data
+    restart: unless-stopped
+    # `make dev` (docker compose up --watch): server code is copied in and the
+    # server restarts; page files are copied in and served at once; dependency
+    # or Dockerfile changes rebuild the image.
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./server
+          target: /app/server
+        - action: sync
+          path: ./public
+          target: /app/public
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./package-lock.json
+        - action: rebuild
+          path: ./Dockerfile
+
+  # Headless AnkiConnect (github.com/glechic/anki-connect-server). Off unless
+  # started with --profile anki. Not published to the host: only Retell talks to it.
+  anki:
+    image: glechic/anki-connect-server:latest
+    profiles: ["anki"]
+    environment:
+      ANKICONNECT_BIND: 0.0.0.0
+      ANKICONNECT_COLLECTION_PATH: /collection/collection.anki2
+      # On a full-sync conflict, AnkiWeb's copy replaces this collection. That is
+      # safe here: this collection only ever holds Retell's cards, and Retell
+      # puts back any card the replacement removed, then syncs again.
+      ANKICONNECT_FAIL_ON_FULL_SYNC_CONFLICT: ${ANKI_FAIL_ON_FULL_SYNC_CONFLICT:-false}
+      # AnkiWeb login for syncing the collection to your other devices. Set
+      # ANKIWEB_USER and ANKIWEB_PASS in .env. Back up your collection first.
+      ANKICONNECT_ANKIWEB_USER: ${ANKIWEB_USER:-}
+      ANKICONNECT_ANKIWEB_PASS: ${ANKIWEB_PASS:-}
+    volumes:
+      - anki-data:/collection
+    restart: unless-stopped
+
+volumes:
+  retell-data:
+  anki-data:

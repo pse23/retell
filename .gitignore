@@ -1,0 +1,22 @@
+node_modules/
+data/
+.impeccable/decision/
+.env
+.env.*
+
+# Local tool state
+.gemini/
+.claude/settings.local.json
+.impeccable/hook.cache.json
+.impeccable/questions/
+
+# Real data never goes in the repository
+*.db
+*.sqlite*
+backups/
+exports/
+private/
+
+# Noise
+.DS_Store
+npm-debug.log*

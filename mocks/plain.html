@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 4: Bounded buffers</title>
+<style>
+:root {
+  --text: #1b1b1b;
+  --muted: #666;
+  --faint: #8a8a8a;
+  --line: #e2e2e2;
+  --bg: #fff;
+  --side: #fafafa;
+  --you: #f2f2f2;
+  --link: #1a5fb4;
+  --red: #b3261e;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+a { color: var(--link); }
+button, textarea { font: inherit; }
+code, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 14px; }
+:not(pre) > code { background: #f2f2f2; padding: 1px 4px; border-radius: 3px; }
+
+.mocknote { font-size: 13px; color: var(--faint); padding: 4px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+
+header {
+  display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap;
+  padding: 12px 20px; border-bottom: 1px solid var(--line);
+}
+header .book { color: var(--muted); }
+header h1 { font-size: 18px; font-weight: 600; margin: 0; }
+header nav { margin-left: auto; display: flex; gap: 16px; font-size: 15px; }
+
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; }
+
+.session { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; border-right: 1px solid var(--line); }
+.steps { padding: 10px 24px; font-size: 15px; color: var(--faint); border-bottom: 1px solid var(--line); }
+.steps span + span::before { content: "·"; margin: 0 10px; color: #c4c4c4; }
+.steps .done { color: var(--muted); }
+.steps .now { color: var(--text); font-weight: 600; }
+
+.log { overflow-y: auto; padding: 8px 24px 24px; }
+.log > * { max-width: 70ch; }
+.earlier { color: var(--muted); font-size: 15px; margin: 12px 0 20px; }
+.earlier button { border: 0; background: none; padding: 0; color: var(--link); text-decoration: underline; cursor: pointer; font-size: 15px; }
+.msg { margin: 0 0 20px; }
+.msg p { margin: 0 0 12px; }
+.msg p:last-child { margin-bottom: 0; }
+.msg.you { background: var(--you); border-radius: 6px; padding: 10px 14px; margin-left: 32px; }
+.time { font-size: 13px; color: var(--faint); display: block; margin-bottom: 2px; }
+.ref { color: var(--muted); font-size: 14px; }
+.gap { color: var(--red); font-size: 14px; margin-top: 6px; }
+pre { background: #f6f6f6; border: 1px solid var(--line); border-radius: 4px; padding: 10px 14px; margin: 12px 0 0; overflow-x: auto; line-height: 1.5; }
+
+.composer { border-top: 1px solid var(--line); padding: 12px 24px 16px; }
+.composer textarea {
+  width: 100%; max-width: 70ch; display: block; min-height: 76px; resize: vertical;
+  border: 1px solid #c8c8c8; border-radius: 4px; padding: 8px 10px; color: var(--text);
+}
+.composer textarea:focus { outline: 2px solid var(--link); outline-offset: -1px; border-color: transparent; }
+.row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+.row .hint { color: var(--faint); font-size: 13px; margin-left: 4px; }
+.btn { border: 1px solid #c8c8c8; background: #fff; color: var(--text); border-radius: 4px; padding: 5px 14px; cursor: pointer; }
+.btn:hover { background: #f4f4f4; }
+.btn.primary { background: var(--text); border-color: var(--text); color: #fff; }
+.btn.primary:hover { background: #333; }
+.btn.small { padding: 2px 10px; font-size: 14px; }
+
+aside { background: var(--side); overflow-y: auto; padding: 16px 20px 24px; min-height: 0; }
+aside h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+aside section + section { margin-top: 28px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+td { padding: 3px 0; border-bottom: 1px solid var(--line); }
+td:last-child { text-align: right; }
+tr.total td { border-bottom: 0; font-weight: 600; padding-top: 6px; }
+.pace { font-size: 14px; color: var(--muted); margin: 8px 0 0; }
+
+.card { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; font-size: 15px; }
+.card .q { margin: 0 0 6px; }
+.card .a { margin: 0; color: var(--muted); padding-top: 6px; border-top: 1px solid var(--line); }
+.card .meta { font-size: 13px; color: var(--faint); margin-bottom: 4px; }
+.card .meta.gapnote { color: var(--red); }
+.card .row { margin-top: 10px; }
+.card.kept { border-color: #b9c9b9; }
+.card.kept .meta::after { content: " · kept"; color: #3c7a3c; }
+.cz { background: #fff3b0; padding: 0 2px; }
+.send { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--muted); margin-top: 14px; }
+
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; }
+  .session { border-right: 0; }
+  aside { border-top: 1px solid var(--line); }
+  .msg.you { margin-left: 16px; }
+}
+</style>
+</head>
+<body>
+<div>
+  <div class="mocknote"><span>Mock C, plain. Sample content, invented for this mock.</span><span><a href="/mocks/lab-notebook.html">Mock A</a> · <a href="/mocks/card-file.html">Mock B</a></span></div>
+  <header>
+    <span class="book">The Backpressure Handbook</span>
+    <h1>4. Bounded buffers</h1>
+    <nav><a href="#">Chapters</a><a href="#">Cards</a><a href="#">Library</a></nav>
+  </header>
+</div>
+
+<div class="app">
+  <main class="session">
+    <div class="steps"><span class="done">Pretest</span><span class="done">Key ideas</span><span class="now">Explain it back</span><span>Exercise</span><span>Wrap up</span></div>
+
+    <div class="log" role="log" aria-label="Session">
+      <p class="earlier">Pretest and key ideas done, 14 messages. <button>Show</button></p>
+
+      <div class="msg">
+        <p>Explain in three or four sentences why the chapter treats an unbounded queue as a latency problem and not a memory problem.</p>
+      </div>
+
+      <div class="msg you">
+        <span class="time">19:21</span>
+        An unbounded queue never rejects work, so when producers outrun consumers it keeps growing. Memory runs out eventually, but long before that every item waits behind everything ahead of it, so latency keeps climbing. Nothing errors, so it looks healthy.
+      </div>
+
+      <div class="msg">
+        <p>The growth and the silent failure are right. You left out the chapter's main argument: by the time a queued item is served, the caller has often timed out, so the work spent on it is wasted. <span class="ref">§4.2, p. 87</span></p>
+        <p>That wasted work is why the chapter calls it a latency problem. Memory runs out much later.</p>
+        <p class="gap">Added a card for the part you missed.</p>
+      </div>
+
+      <div class="msg">
+        <p>Which of the chapter's three full-queue policies does this producer use, and what happens to it during a burst?</p>
+<pre>def submit(job):
+    try:
+        queue.put(job, timeout=0.05)
+    except Full:
+        metrics.incr("shed")
+        return Rejected()</pre>
+      </div>
+    </div>
+
+    <div class="composer">
+      <textarea aria-label="Your answer">It blocks for 50 ms, then drops the new job, so under a burst</textarea>
+      <div class="row">
+        <button class="btn primary">Send</button>
+        <button class="btn">Skip to exercise</button>
+        <span class="hint">Ctrl+Enter sends</span>
+      </div>
+    </div>
+  </main>
+
+  <aside>
+    <section>
+      <h2>This week</h2>
+      <table>
+        <tr><td>Mon, chapter 3</td><td>38 min</td></tr>
+        <tr><td>Wed, chapter 3</td><td>41 min</td></tr>
+        <tr><td>Today, chapter 4</td><td>21 min so far</td></tr>
+        <tr><td>Anki</td><td>35 min</td></tr>
+        <tr class="total"><td>Total</td><td>2 h 15 min of 3 h</td></tr>
+      </table>
+      <p class="pace">At this pace you finish the book on 18 December.</p>
+    </section>
+
+    <section>
+      <h2>Cards from this session (4)</h2>
+
+      <div class="card">
+        <div class="meta gapnote">From a gap in your answer</div>
+        <p class="q">Why does the chapter call an unbounded queue a latency problem?</p>
+        <p class="a">Items wait behind everything ahead of them. By the time one is served, its caller has often timed out, so the work is wasted. Memory runs out much later.</p>
+        <div class="row"><button class="btn small">Keep</button><button class="btn small">Edit</button><button class="btn small">Discard</button></div>
+      </div>
+
+      <div class="card kept">
+        <div class="meta">Cloze</div>
+        <p class="q">When a bounded queue is full, the producer can <span class="cz">block</span>, <span class="cz">drop the new item</span>, or <span class="cz">drop the oldest item</span>.</p>
+        <div class="row"><button class="btn small">Edit</button><button class="btn small">Discard</button></div>
+      </div>
+
+      <div class="card">
+        <div class="meta">Code</div>
+        <p class="q">Which full-queue policy does <code>queue.put(job, timeout=0.05)</code> followed by <code>except Full: return Rejected()</code> implement?</p>
+        <p class="a">It blocks briefly, then drops the new job.</p>
+        <div class="row"><button class="btn small">Keep</button><button class="btn small">Edit</button><button class="btn small">Discard</button></div>
+      </div>
+
+      <div class="card">
+        <p class="q">How do you size a buffer with Little's Law?</p>
+        <p class="a">Items in the system equal arrival rate times time in the system. Pick the wait you can tolerate and size from that.</p>
+        <div class="row"><button class="btn small">Keep</button><button class="btn small">Edit</button><button class="btn small">Discard</button></div>
+      </div>
+
+      <div class="send"><span>12 kept cards not yet in Anki</span><button class="btn primary small">Send to Anki</button></div>
+    </section>
+  </aside>
+</div>
+<script>const l = document.querySelector('.log'); l.scrollTop = l.scrollHeight;</script>
+</body>
+</html>

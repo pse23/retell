@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retell · Bounded buffers</title>
+<style>
+@font-face { font-family: "Bricolage Grotesque"; src: url("/node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2") format("woff2"); font-weight: 200 800; font-stretch: 75% 100%; }
+@font-face { font-family: "Atkinson Hyperlegible Next"; src: url("/node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; }
+@font-face { font-family: "Atkinson Hyperlegible Next"; src: url("/node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-italic.woff2") format("woff2"); font-weight: 200 800; font-style: italic; }
+
+:root {
+  --page: #f1f2f6;
+  --panel: #ffffff;
+  --soft: #f6f7fa;
+  --text: #1b2033;
+  --muted: #565e72;
+  --faint: #8a91a3;
+  --line: #e2e5ec;
+  --ink: #1f2c55;
+  --ink-2: #2d3d72;
+  --ink-soft: #e8ebf5;
+  --hl: #ffe14a;
+  --hl-soft: #fff4b8;
+  --hl-ink: #6b5400;
+  --gap: #c2410c;
+  --gap-soft: #ffeadb;
+  --kept: #1f7a4a;
+  --kept-soft: #e2f3e9;
+  --display: "Bricolage Grotesque", system-ui, sans-serif;
+  --body: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 400 16px/1.6 var(--body);
+  color: var(--text);
+  background: var(--page);
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+::selection { background: var(--hl); color: var(--text); }
+a { color: var(--ink-2); text-underline-offset: 3px; }
+button, textarea { font: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--hl); outline-offset: 2px; }
+code, pre { font-family: var(--mono); font-size: 14px; }
+:not(pre) > code { background: var(--soft); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; }
+
+.mocknote { font-size: 13px; color: var(--faint); padding: 6px 24px 0; display: flex; justify-content: space-between; }
+
+/* top bar */
+header { display: flex; align-items: center; gap: 20px; padding: 10px 24px 8px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
+.brand svg { width: 34px; height: 34px; flex: none; }
+.brand span { font: 800 23px/1 var(--display); letter-spacing: -.02em; font-stretch: 92%; }
+header nav { margin-left: auto; display: flex; gap: 2px; }
+header nav a { text-decoration: none; color: var(--muted); font-weight: 600; font-size: 15px; padding: 7px 14px; border-radius: 999px; }
+header nav a[aria-current] { color: var(--ink); background: var(--panel); box-shadow: 0 1px 2px rgb(27 32 51 / .08); }
+header nav a:hover:not([aria-current]) { color: var(--text); background: rgb(255 255 255 / .6); }
+
+/* the book strip */
+.book { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 18px; align-items: center; padding: 6px 24px 14px; }
+.book h1 { margin: 0; font: 700 21px/1.2 var(--display); letter-spacing: -.01em; font-stretch: 95%; white-space: nowrap; }
+.book h1 small { display: block; font: 500 14px/1.4 var(--body); color: var(--muted); letter-spacing: 0; }
+.strip { display: flex; gap: 4px; align-items: stretch; height: 34px; }
+.seg { position: relative; border-radius: 8px; background: var(--panel); border: 1.5px solid #d3d8e3; min-width: 28px; display: flex; align-items: center; padding: 0 9px; font: 700 13px/1 var(--display); color: var(--faint); overflow: hidden; white-space: nowrap; }
+.seg.done { background: var(--ink); border-color: var(--ink); color: #c9d0e6; }
+.seg.now { background: var(--hl); border-color: var(--hl); color: var(--text); }
+.seg.now .t { font-weight: 700; margin-left: 8px; font-family: var(--body); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; }
+.seg.skim { border-style: dashed; }
+.seg.skip { background: transparent; border-color: #dfe2ea; color: #b4bac7; text-decoration: line-through; }
+.finish { text-align: right; font-size: 14px; color: var(--muted); line-height: 1.35; white-space: nowrap; }
+.finish b { display: block; color: var(--text); font: 700 16px/1.3 var(--display); }
+
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 16px; padding: 0 16px 16px; min-height: 0; }
+
+.session { background: var(--panel); border-radius: 22px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; box-shadow: 0 1px 3px rgb(27 32 51 / .06); }
+
+.track { display: flex; align-items: center; padding: 16px 28px 14px; border-bottom: 1px solid var(--line); }
+.step { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--faint); white-space: nowrap; font-weight: 500; }
+.num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; font: 700 13px/1 var(--display); border: 1.5px solid #cbd1dd; color: var(--faint); background: #fff; }
+.step.done { color: var(--muted); }
+.step.done .num { background: var(--ink); border-color: var(--ink); color: #fff; }
+.step.now { color: var(--text); font-weight: 700; }
+.step.now .num { background: var(--hl); border-color: var(--hl); color: var(--text); }
+.bar { flex: 1; height: 2px; background: var(--line); margin: 0 12px; min-width: 14px; border-radius: 2px; }
+.bar.done { background: var(--ink); }
+
+.log { overflow-y: auto; padding: 18px 28px 24px; scrollbar-width: thin; scrollbar-color: #cdd2dd transparent; }
+.log > * { max-width: 72ch; }
+.earlier { display: inline-flex; gap: 10px; align-items: center; color: var(--muted); font-size: 14.5px; background: var(--soft); border-radius: 999px; padding: 5px 6px 5px 16px; margin: 0 0 22px; }
+.earlier button { border: 0; background: var(--panel); color: var(--ink-2); font-weight: 700; font-size: 14px; padding: 3px 12px; border-radius: 999px; box-shadow: 0 0 0 1px var(--line); }
+
+.msg { margin: 0 0 22px; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; }
+.msg .av { width: 32px; height: 32px; }
+.msg p { margin: 0 0 12px; }
+.msg p:last-child { margin-bottom: 0; }
+.you { margin: 0 0 22px auto; max-width: 60ch; background: var(--ink-soft); border-radius: 20px 20px 6px 20px; padding: 12px 18px; }
+.time { font-size: 13px; color: #6a7392; display: block; margin-bottom: 2px; }
+.book-says { background: linear-gradient(transparent 12%, var(--hl-soft) 12%, var(--hl-soft) 92%, transparent 92%); padding: 0 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.ref { display: inline-flex; align-items: center; gap: 5px; vertical-align: 1px; color: var(--hl-ink); background: var(--hl-soft); font-size: 13px; font-weight: 700; border-radius: 999px; padding: 0 10px 0 8px; text-decoration: none; line-height: 22px; }
+.ref svg { width: 13px; height: 13px; }
+.ref:hover { background: var(--hl); }
+.gapnote { display: inline-flex; align-items: center; gap: 8px; color: var(--gap); background: var(--gap-soft); border-radius: 999px; padding: 3px 14px 3px 10px; font-size: 14px; font-weight: 700; }
+.gapnote svg { width: 16px; height: 16px; flex: none; }
+pre { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 12px 0 0; overflow-x: auto; line-height: 1.55; }
+
+.composer { padding: 12px 20px 18px; }
+.box { display: flex; gap: 10px; align-items: flex-end; background: var(--soft); border: 1.5px solid var(--line); border-radius: 22px; padding: 8px 8px 8px 20px; max-width: 80ch; transition: border-color .15s, box-shadow .15s, background .15s; }
+.box:focus-within { border-color: var(--ink-2); background: #fff; box-shadow: 0 0 0 4px var(--ink-soft); }
+.box textarea { flex: 1; border: 0; outline: 0; background: transparent; resize: none; min-height: 52px; padding: 6px 0; color: var(--text); line-height: 1.55; }
+.box textarea::placeholder { color: var(--faint); }
+.send { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--ink); display: grid; place-items: center; flex: none; transition: background .15s, transform .15s; }
+.send:hover { background: var(--ink-2); }
+.send:active { transform: scale(.95); }
+.send svg { width: 20px; height: 20px; }
+.under { display: flex; gap: 8px; align-items: center; margin-top: 10px; padding-left: 4px; flex-wrap: wrap; }
+.pill { border: 1.5px solid #d3d8e3; background: var(--panel); color: var(--text); border-radius: 999px; padding: 5px 15px; font-size: 14.5px; font-weight: 600; transition: background .15s, border-color .15s; }
+.pill:hover { border-color: var(--ink-2); }
+.hint { color: var(--faint); font-size: 13.5px; margin-left: 4px; }
+
+aside { display: flex; flex-direction: column; gap: 16px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #cdd2dd transparent; }
+.panel { background: var(--panel); border-radius: 22px; padding: 20px 20px 22px; box-shadow: 0 1px 3px rgb(27 32 51 / .06); }
+.panel h2 { font: 700 18px/1.3 var(--display); letter-spacing: -.01em; margin: 0 0 4px; font-stretch: 95%; }
+.sub { color: var(--muted); font-size: 14.5px; margin: 0 0 14px; line-height: 1.5; }
+
+.meter { display: flex; height: 12px; border-radius: 999px; background: var(--soft); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; margin: 0 0 12px; }
+.meter span { display: block; height: 100%; }
+.meter .s { background: var(--ink); }
+.meter .a { background: #8b97c4; }
+.week { list-style: none; margin: 0; padding: 0; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.week li { display: flex; justify-content: space-between; padding: 5px 0; color: var(--muted); }
+.week li b { color: var(--text); font-weight: 700; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; }
+
+.card { background: var(--soft); border-radius: 16px; padding: 14px 16px; margin-top: 10px; border: 1.5px solid transparent; }
+.card.kept { border-color: #bfe0cc; background: #f7fcf9; }
+.card .tag { display: inline-block; font-size: 12.5px; font-weight: 700; border-radius: 999px; padding: 1px 10px; margin-bottom: 6px; background: #e6e9f0; color: var(--muted); }
+.card .tag.gapt { background: var(--gap-soft); color: var(--gap); }
+.card .tag.keptt { background: var(--kept-soft); color: var(--kept); }
+.card .q { margin: 0 0 6px; font-weight: 700; line-height: 1.5; }
+.card .a { margin: 0; color: var(--muted); line-height: 1.55; }
+.card .acts { display: flex; gap: 4px; margin-top: 12px; }
+.card .acts button { border: 0; background: transparent; color: var(--muted); font-size: 14px; font-weight: 700; padding: 5px 12px; border-radius: 999px; }
+.card .acts button:hover { background: #e6e9f0; color: var(--text); }
+.card .acts button.keep { background: var(--ink); color: #fff; }
+.card .acts button.keep:hover { background: var(--ink-2); }
+.cz { background: var(--hl-soft); border-radius: 5px; padding: 0 4px; font-weight: 700; }
+.toanki { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; font-size: 14.5px; color: var(--muted); }
+.primary { border: 0; background: var(--ink); color: #fff; border-radius: 999px; padding: 8px 18px; font-weight: 700; font-size: 14.5px; transition: background .15s; }
+.primary:hover { background: var(--ink-2); }
+
+@media (max-width: 980px) {
+  .app { grid-template-columns: minmax(0, 1fr); padding: 0 8px 8px; }
+  .book { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 4px 16px 12px; }
+  .finish { text-align: left; }
+  .finish b { display: inline; margin-right: 6px; }
+  .seg .t { display: none; }
+  header nav { margin-left: 0; overflow-x: auto; max-width: 100%; }
+  .track { padding: 14px 16px 12px; overflow: hidden; }
+  .step:not(.now) .label { display: none; }
+  .bar { margin: 0 6px; }
+  .log { padding: 14px 16px 20px; }
+  .msg { grid-template-columns: 26px minmax(0, 1fr); gap: 10px; }
+  .msg .av { width: 26px; height: 26px; }
+  .you { margin-left: 24px; }
+  .composer { padding: 10px 12px 14px; }
+}
+</style>
+</head>
+<body>
+<div class="mocknote"><span>Mock E. Working name "Retell". Sample content, invented for this mock.</span><span><a href="/mocks/friendly.html">Mock D</a> · <a href="/mocks/plain.html">Mock C</a></span></div>
+
+<header>
+  <a class="brand" href="#" aria-label="Retell home">
+    <svg viewBox="0 0 34 34" aria-hidden="true">
+      <rect x="1" y="1" width="32" height="32" rx="10" fill="#ffe14a"/>
+      <path d="M10 11.5h14M10 16.5h10M10 21.5h6" stroke="#1f2c55" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M21.5 19.5l3.5 3.5-3.5 3.5" fill="none" stroke="#1f2c55" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>Retell</span>
+  </a>
+  <nav aria-label="Main"><a href="#" aria-current="page">Session</a><a href="#">Chapters</a><a href="#">Cards</a><a href="#">Library</a></nav>
+</header>
+
+<div class="book">
+  <h1>The Backpressure Handbook<small>5 chapters · 3 done · about 2 sessions left</small></h1>
+  <div class="strip" role="img" aria-label="Chapters 1 to 3 done, chapter 4 in progress, chapter 5 to go">
+    <div class="seg done" style="flex: 215">1</div>
+    <div class="seg done" style="flex: 179">2</div>
+    <div class="seg done" style="flex: 207">3</div>
+    <div class="seg now" style="flex: 330">4<span class="t">Bounded buffers</span></div>
+    <div class="seg" style="flex: 166">5</div>
+  </div>
+  <div class="finish"><b>Done by 18 Dec</b>at 3 h a week</div>
+</div>
+
+<div class="app">
+  <main class="session">
+    <div class="track" aria-label="Session steps">
+      <div class="step done"><span class="num">1</span><span class="label">Pretest</span></div>
+      <div class="bar done"></div>
+      <div class="step done"><span class="num">2</span><span class="label">Key ideas</span></div>
+      <div class="bar done"></div>
+      <div class="step now" aria-current="step"><span class="num">3</span><span class="label">Explain it back</span></div>
+      <div class="bar"></div>
+      <div class="step"><span class="num">4</span><span class="label">Exercise</span></div>
+      <div class="bar"></div>
+      <div class="step"><span class="num">5</span><span class="label">Wrap up</span></div>
+    </div>
+
+    <div class="log" role="log" aria-label="Session">
+      <p class="earlier">Pretest and key ideas, 14 messages <button>Show</button></p>
+
+      <div class="msg">
+        <svg class="av" viewBox="0 0 32 32" aria-label="Tutor"><rect width="32" height="32" rx="10" fill="#1f2c55"/><path d="M9 11h14M9 16h9M9 21h5" stroke="#ffe14a" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <div><p>Explain in three or four sentences why the chapter treats an unbounded queue as a latency problem and not a memory problem.</p></div>
+      </div>
+
+      <div class="you">
+        <span class="time">You · 19:21</span>
+        An unbounded queue never rejects work, so when producers outrun consumers it keeps growing. Memory runs out eventually, but long before that every item waits behind everything ahead of it, so latency keeps climbing. Nothing errors, so it looks healthy.
+      </div>
+
+      <div class="msg">
+        <svg class="av" viewBox="0 0 32 32" aria-label="Tutor"><rect width="32" height="32" rx="10" fill="#1f2c55"/><path d="M9 11h14M9 16h9M9 21h5" stroke="#ffe14a" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <div>
+          <p>The growth and the silent failure are right. You left out the chapter's main argument: <span class="book-says">by the time it is served its caller has often timed out, so the work done on it is wasted</span> <a class="ref" href="#"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 2.5h6.5L11 4v7.5H3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 6.5h4M5 9h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>§4.2 · p. 87</a></p>
+          <p>That wasted work is why the chapter calls it a latency problem. Memory runs out much later.</p>
+          <p><span class="gapnote"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 6v4M6 8h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Added a card for the part you missed</span></p>
+        </div>
+      </div>
+
+      <div class="msg">
+        <svg class="av" viewBox="0 0 32 32" aria-label="Tutor"><rect width="32" height="32" rx="10" fill="#1f2c55"/><path d="M9 11h14M9 16h9M9 21h5" stroke="#ffe14a" stroke-width="2.4" stroke-linecap="round"/></svg>
+        <div>
+          <p>Which of the chapter's three full-queue policies does this producer use, and what happens to it during a burst?</p>
+<pre>def submit(job):
+    try:
+        queue.put(job, timeout=0.05)
+    except Full:
+        metrics.incr("shed")
+        return Rejected()</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="box">
+        <textarea aria-label="Your answer" placeholder="Answer in your own words">It blocks for 50 ms, then drops the new job, so under a burst</textarea>
+        <button class="send" aria-label="Send"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <div class="under">
+        <button class="pill">Skip to exercise</button>
+        <button class="pill">Show the passage</button>
+        <span class="hint">Ctrl+Enter sends</span>
+      </div>
+    </div>
+  </main>
+
+  <aside>
+    <section class="panel">
+      <h2>This week</h2>
+      <p class="sub">2 h 15 min of your 3 h. 45 minutes left, enough for one more session.</p>
+      <div class="meter" role="img" aria-label="1 hour 40 minutes of sessions and 35 minutes of Anki, out of 3 hours"><span class="s" style="width: 55.5%"></span><span class="a" style="width: 19.5%"></span></div>
+      <ul class="week">
+        <li><span><span class="key" style="background: var(--ink)"></span>Mon, chapter 3</span><b>38 min</b></li>
+        <li><span><span class="key" style="background: var(--ink)"></span>Wed, chapter 3</span><b>41 min</b></li>
+        <li><span><span class="key" style="background: var(--ink)"></span>Today, chapter 4</span><b>21 min</b></li>
+        <li><span><span class="key" style="background: #8b97c4"></span>Anki</span><b>35 min</b></li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>Cards from this session</h2>
+      <p class="sub">Keep the ones worth remembering. Edit anything that's off.</p>
+
+      <div class="card">
+        <span class="tag gapt">From your answer</span>
+        <p class="q">Why does the chapter call an unbounded queue a latency problem?</p>
+        <p class="a">Items wait behind everything ahead of them. By the time one is served, its caller has often timed out, so the work is wasted. Memory runs out much later.</p>
+        <div class="acts"><button class="keep">Keep</button><button>Edit</button><button>Discard</button></div>
+      </div>
+
+      <div class="card kept">
+        <span class="tag keptt">Kept</span>
+        <p class="q">When a bounded queue is full, the producer can <span class="cz">block</span>, <span class="cz">drop the new item</span>, or <span class="cz">drop the oldest item</span>.</p>
+        <div class="acts"><button>Edit</button><button>Discard</button></div>
+      </div>
+
+      <div class="card">
+        <span class="tag">Code</span>
+        <p class="q">Which full-queue policy does <code>queue.put(job, timeout=0.05)</code> followed by <code>except Full: return Rejected()</code> implement?</p>
+        <p class="a">It blocks briefly, then drops the new job.</p>
+        <div class="acts"><button class="keep">Keep</button><button>Edit</button><button>Discard</button></div>
+      </div>
+
+      <div class="toanki"><span>12 kept cards ready</span><button class="primary">Send to Anki</button></div>
+    </section>
+  </aside>
+</div>
+<script>const l = document.querySelector('.log'); l.scrollTop = l.scrollHeight;</script>
+</body>
+</html>

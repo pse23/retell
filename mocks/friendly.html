@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapter 4: Bounded buffers</title>
+<style>
+@font-face { font-family: "Figtree"; src: url("/node_modules/@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2") format("woff2"); font-weight: 300 900; }
+@font-face { font-family: "Figtree"; src: url("/node_modules/@fontsource-variable/figtree/files/figtree-latin-wght-italic.woff2") format("woff2"); font-weight: 300 900; font-style: italic; }
+
+:root {
+  --page: #eef2f8;
+  --panel: #ffffff;
+  --side: #f7f9fc;
+  --text: #1f2430;
+  --muted: #5b6475;
+  --faint: #8a93a3;
+  --line: #e3e8f0;
+  --blue: #1865f2;
+  --blue-ink: #0d4fc4;
+  --blue-soft: #e8f0fe;
+  --green: #1b873f;
+  --green-soft: #e6f4ea;
+  --amber: #a35a00;
+  --amber-soft: #fff1dc;
+  --r-lg: 24px;
+  --r-md: 16px;
+  --r-sm: 10px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 400 16px/1.6 "Figtree", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--page);
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+::selection { background: #cfe0ff; }
+a { color: var(--blue-ink); text-underline-offset: 3px; }
+button, textarea { font: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid #9cc0ff; outline-offset: 2px; }
+code, pre { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 14px; }
+:not(pre) > code { background: #eef1f6; padding: 2px 6px; border-radius: 6px; }
+
+.mocknote { font-size: 13px; color: var(--faint); padding: 6px 24px 0; display: flex; justify-content: space-between; }
+
+header { display: flex; align-items: center; gap: 16px; padding: 12px 24px 14px; flex-wrap: wrap; }
+.crumb { color: var(--muted); font-size: 15px; }
+header h1 { font-size: 20px; font-weight: 650; margin: 0; letter-spacing: -.005em; }
+header nav { margin-left: auto; display: flex; gap: 4px; background: #e2e8f2; padding: 4px; border-radius: 999px; }
+header nav a { text-decoration: none; color: var(--muted); font-weight: 550; font-size: 15px; padding: 6px 16px; border-radius: 999px; }
+header nav a[aria-current] { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgb(31 36 48 / .1); }
+header nav a:hover:not([aria-current]) { color: var(--text); }
+
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 16px; padding: 0 16px 16px; min-height: 0; }
+
+.session {
+  background: var(--panel); border-radius: var(--r-lg);
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0;
+  box-shadow: 0 1px 3px rgb(31 36 48 / .06);
+}
+
+/* step track */
+.track { display: flex; align-items: center; padding: 18px 28px 14px; gap: 0; border-bottom: 1px solid var(--line); }
+.step { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--faint); white-space: nowrap; }
+.dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none; border: 2px solid #c9d1de; background: #fff; }
+.step.done { color: var(--muted); }
+.step.done .dot { background: var(--green); border-color: var(--green); }
+.step.now { color: var(--text); font-weight: 650; }
+.step.now .dot { border-color: var(--blue); box-shadow: 0 0 0 4px var(--blue-soft); }
+.step.now .dot::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--blue); }
+.bar { flex: 1; height: 2px; background: #d7dee9; margin: 0 12px; min-width: 16px; }
+.bar.done { background: var(--green); }
+
+.log { overflow-y: auto; padding: 16px 28px 24px; scrollbar-width: thin; scrollbar-color: #cdd5e1 transparent; }
+.log > * { max-width: 72ch; }
+.earlier { display: inline-flex; gap: 10px; align-items: center; color: var(--muted); font-size: 14.5px; background: var(--side); border-radius: 999px; padding: 6px 8px 6px 16px; margin: 4px 0 20px; }
+.earlier button { border: 0; background: var(--panel); color: var(--blue-ink); font-weight: 600; font-size: 14px; padding: 3px 12px; border-radius: 999px; box-shadow: 0 0 0 1px var(--line); }
+.msg { margin: 0 0 20px; }
+.msg p { margin: 0 0 12px; }
+.msg p:last-child { margin-bottom: 0; }
+.msg.you { margin-left: auto; max-width: 60ch; background: var(--blue-soft); border-radius: 20px 20px 6px 20px; padding: 12px 18px; }
+.time { font-size: 13px; color: #5e78a8; display: block; margin-bottom: 2px; }
+.ref { display: inline-block; color: var(--blue-ink); background: var(--blue-soft); font-size: 13.5px; font-weight: 600; border-radius: 999px; padding: 0 10px; text-decoration: none; line-height: 22px; }
+.ref:hover { background: #d6e4fd; }
+.gap { display: inline-flex; align-items: center; gap: 8px; color: var(--amber); background: var(--amber-soft); border-radius: 999px; padding: 4px 14px 4px 10px; font-size: 14px; font-weight: 550; }
+.gap svg { width: 16px; height: 16px; flex: none; }
+pre { background: #f5f7fb; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 16px; margin: 12px 0 0; overflow-x: auto; line-height: 1.55; }
+
+.composer { padding: 12px 20px 18px; }
+.box { display: flex; gap: 10px; align-items: flex-end; background: var(--side); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 8px 8px 8px 20px; max-width: 80ch; transition: border-color .15s, box-shadow .15s; }
+.box:focus-within { border-color: #9cc0ff; box-shadow: 0 0 0 4px var(--blue-soft); background: #fff; }
+.box textarea { flex: 1; border: 0; outline: 0; background: transparent; resize: none; min-height: 52px; padding: 6px 0; color: var(--text); line-height: 1.55; }
+.box textarea::placeholder { color: var(--faint); }
+.send { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--blue); display: grid; place-items: center; flex: none; transition: background .15s, transform .15s; }
+.send:hover { background: var(--blue-ink); }
+.send:active { transform: scale(.96); }
+.send svg { width: 20px; height: 20px; }
+.under { display: flex; gap: 10px; align-items: center; margin-top: 10px; padding-left: 4px; }
+.pill { border: 1px solid #cfd7e3; background: var(--panel); color: var(--text); border-radius: 999px; padding: 6px 16px; font-size: 14.5px; font-weight: 550; transition: background .15s, border-color .15s; }
+.pill:hover { background: var(--side); border-color: #b9c4d4; }
+.hint { color: var(--faint); font-size: 13.5px; }
+
+aside { display: flex; flex-direction: column; gap: 16px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #cdd5e1 transparent; }
+.panel { background: var(--panel); border-radius: var(--r-lg); padding: 20px 20px 22px; box-shadow: 0 1px 3px rgb(31 36 48 / .06); }
+.panel h2 { font-size: 16px; font-weight: 650; margin: 0 0 4px; }
+.sub { color: var(--muted); font-size: 14.5px; margin: 0 0 14px; }
+
+.meter { display: flex; height: 10px; border-radius: 999px; background: #e7ecf4; overflow: hidden; margin: 0 0 12px; }
+.meter span { display: block; height: 100%; }
+.meter .s { background: var(--blue); }
+.meter .a { background: #7fb2ff; }
+.week { list-style: none; margin: 0; padding: 0; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.week li { display: flex; justify-content: space-between; padding: 5px 0; color: var(--muted); }
+.week li b { color: var(--text); font-weight: 600; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: 0; }
+
+.card { background: var(--side); border-radius: var(--r-md); padding: 14px 16px; margin-top: 10px; }
+.card .tag { display: inline-block; font-size: 13px; font-weight: 600; border-radius: 999px; padding: 1px 10px; margin-bottom: 6px; background: #e7ecf4; color: var(--muted); }
+.card .tag.gapt { background: var(--amber-soft); color: var(--amber); }
+.card .tag.kept { background: var(--green-soft); color: var(--green); }
+.card .q { margin: 0 0 6px; font-weight: 600; line-height: 1.5; }
+.card .a { margin: 0; color: var(--muted); line-height: 1.55; }
+.card .acts { display: flex; gap: 6px; margin-top: 12px; }
+.card .acts button { border: 0; background: transparent; color: var(--muted); font-size: 14px; font-weight: 600; padding: 5px 12px; border-radius: 999px; }
+.card .acts button:hover { background: #e7ecf4; color: var(--text); }
+.card .acts button.keep { background: var(--green-soft); color: var(--green); }
+.card .acts button.keep:hover { background: #d3ecdb; }
+.cz { background: #dce8ff; color: var(--blue-ink); border-radius: 6px; padding: 0 4px; font-weight: 600; }
+.toanki { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; font-size: 14.5px; color: var(--muted); }
+.primary { border: 0; background: var(--blue); color: #fff; border-radius: 999px; padding: 8px 18px; font-weight: 650; font-size: 14.5px; transition: background .15s; }
+.primary:hover { background: var(--blue-ink); }
+
+@media (max-width: 920px) {
+  body { grid-template-columns: minmax(0, 1fr); }
+  .app { grid-template-columns: minmax(0, 1fr); padding: 0 8px 8px; }
+  header nav { margin-left: 0; max-width: 100%; overflow-x: auto; }
+  .track { padding: 14px 16px 12px; overflow: hidden; }
+  .bar { margin: 0 6px; }
+  .log { padding: 12px 16px 20px; }
+  .composer { padding: 10px 12px 14px; }
+  .session { min-height: 80vh; }
+  .step span.label { display: none; }
+  .step.now span.label { display: inline; }
+  .msg.you { max-width: none; margin-left: 24px; }
+}
+</style>
+</head>
+<body>
+<div class="mocknote"><span>Mock D, welcoming. Sample content, invented for this mock.</span><span><a href="/mocks/plain.html">Mock C</a> · <a href="/mocks/lab-notebook.html">Mock A</a></span></div>
+<header>
+  <span class="crumb">The Backpressure Handbook</span>
+  <h1>4. Bounded buffers</h1>
+  <nav aria-label="Main"><a href="#" aria-current="page">Session</a><a href="#">Chapters</a><a href="#">Cards</a><a href="#">Library</a></nav>
+</header>
+
+<div class="app">
+  <main class="session">
+    <div class="track" aria-label="Session steps">
+      <div class="step done"><span class="dot"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="label">Pretest</span></div>
+      <div class="bar done"></div>
+      <div class="step done"><span class="dot"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="label">Key ideas</span></div>
+      <div class="bar done"></div>
+      <div class="step now" aria-current="step"><span class="dot"></span><span class="label">Explain it back</span></div>
+      <div class="bar"></div>
+      <div class="step"><span class="dot"></span><span class="label">Exercise</span></div>
+      <div class="bar"></div>
+      <div class="step"><span class="dot"></span><span class="label">Wrap up</span></div>
+    </div>
+
+    <div class="log" role="log" aria-label="Session">
+      <p class="earlier">Pretest and key ideas, 14 messages <button>Show</button></p>
+
+      <div class="msg">
+        <p>Explain in three or four sentences why the chapter treats an unbounded queue as a latency problem and not a memory problem.</p>
+      </div>
+
+      <div class="msg you">
+        <span class="time">19:21</span>
+        An unbounded queue never rejects work, so when producers outrun consumers it keeps growing. Memory runs out eventually, but long before that every item waits behind everything ahead of it, so latency keeps climbing. Nothing errors, so it looks healthy.
+      </div>
+
+      <div class="msg">
+        <p>The growth and the silent failure are right. You left out the chapter's main argument: by the time a queued item is served, the caller has often timed out, so the work spent on it is wasted. <a class="ref" href="#">§4.2 · p. 87</a></p>
+        <p>That wasted work is why the chapter calls it a latency problem. Memory runs out much later.</p>
+        <p><span class="gap"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 6v4M6 8h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>Added a card for the part you missed</span></p>
+      </div>
+
+      <div class="msg">
+        <p>Which of the chapter's three full-queue policies does this producer use, and what happens to it during a burst?</p>
+<pre>def submit(job):
+    try:
+        queue.put(job, timeout=0.05)
+    except Full:
+        metrics.incr("shed")
+        return Rejected()</pre>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="box">
+        <textarea aria-label="Your answer" placeholder="Answer in your own words">It blocks for 50 ms, then drops the new job, so under a burst</textarea>
+        <button class="send" aria-label="Send"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <div class="under">
+        <button class="pill">Skip to exercise</button>
+        <button class="pill">Show the passage</button>
+        <span class="hint">Ctrl+Enter sends</span>
+      </div>
+    </div>
+  </main>
+
+  <aside>
+    <section class="panel">
+      <h2>This week</h2>
+      <p class="sub">2 h 15 min of your 3 h. You're on track to finish this book by 18 December.</p>
+      <div class="meter" role="img" aria-label="1 hour 40 minutes of sessions and 35 minutes of Anki, out of 3 hours"><span class="s" style="width: 55.5%"></span><span class="a" style="width: 19.5%"></span></div>
+      <ul class="week">
+        <li><span><span class="key" style="background: var(--blue)"></span>Mon, chapter 3</span><b>38 min</b></li>
+        <li><span><span class="key" style="background: var(--blue)"></span>Wed, chapter 3</span><b>41 min</b></li>
+        <li><span><span class="key" style="background: var(--blue)"></span>Today, chapter 4</span><b>21 min</b></li>
+        <li><span><span class="key" style="background: #7fb2ff"></span>Anki</span><b>35 min</b></li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>Cards from this session</h2>
+      <p class="sub">Keep the ones worth remembering. Edit anything that's off.</p>
+
+      <div class="card">
+        <span class="tag gapt">From your answer</span>
+        <p class="q">Why does the chapter call an unbounded queue a latency problem?</p>
+        <p class="a">Items wait behind everything ahead of them. By the time one is served, its caller has often timed out, so the work is wasted. Memory runs out much later.</p>
+        <div class="acts"><button class="keep">Keep</button><button>Edit</button><button>Discard</button></div>
+      </div>
+
+      <div class="card">
+        <span class="tag kept">Kept</span>
+        <p class="q">When a bounded queue is full, the producer can <span class="cz">block</span>, <span class="cz">drop the new item</span>, or <span class="cz">drop the oldest item</span>.</p>
+        <div class="acts"><button>Edit</button><button>Discard</button></div>
+      </div>
+
+      <div class="card">
+        <span class="tag">Code</span>
+        <p class="q">Which full-queue policy does <code>queue.put(job, timeout=0.05)</code> followed by <code>except Full: return Rejected()</code> implement?</p>
+        <p class="a">It blocks briefly, then drops the new job.</p>
+        <div class="acts"><button class="keep">Keep</button><button>Edit</button><button>Discard</button></div>
+      </div>
+
+      <div class="card">
+        <p class="q">How do you size a buffer with Little's Law?</p>
+        <p class="a">Items in the system equal arrival rate times time in the system. Pick the wait you can tolerate and size from that.</p>
+        <div class="acts"><button class="keep">Keep</button><button>Edit</button><button>Discard</button></div>
+      </div>
+
+      <div class="toanki"><span>12 kept cards ready</span><button class="primary">Send to Anki</button></div>
+    </section>
+  </aside>
+</div>
+<script>const l = document.querySelector('.log'); l.scrollTop = l.scrollHeight;</script>
+</body>
+</html>

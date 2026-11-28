@@ -1,0 +1,15 @@
+node_modules
+data
+.env
+.env.*
+.git
+.claude
+.gemini
+.impeccable
+mocks
+fixtures
+test
+scripts
+*.md
+Dockerfile
+compose.yaml
