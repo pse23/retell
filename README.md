@@ -50,8 +50,8 @@ To reach it from another machine, set `HOST` and `RETELL_PASSWORD` and put it be
 
 Send to Anki uses AnkiConnect. Set its address in Settings:
 
-- desktop Anki with the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on: `http://127.0.0.1:8765`. From WSL2 this needs mirrored networking.
-- [anki-connect-server](https://github.com/glechic/anki-connect-server), or the `anki` Docker profile: `http://127.0.0.1:8765/api`. It can sync to AnkiWeb.
+- Desktop Anki with the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on uses `http://127.0.0.1:8765`. From WSL2 it needs mirrored networking.
+- [anki-connect-server](https://github.com/glechic/anki-connect-server), or the `anki` Docker profile, uses `http://127.0.0.1:8765/api` and can sync to AnkiWeb.
 
 Download gives a file for Anki's File > Import; importing a newer file updates edited cards. Cards go to `Books::<book>::<chapter>`.
 
