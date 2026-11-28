@@ -2,10 +2,8 @@
 
 A local tutor for technical books. Import an EPUB or PDF, and Claude maps each chapter and plans which ones get a full session, a short one, or none. Sessions are conversations grounded in the chapter's text, and what you learn becomes Anki cards.
 
-- Sessions run recall, a problem before any teaching, the key ideas, a teach-back, an exercise and a reflection, following chapter 8 of *Make It Stick*.
-- Cards come from what the session covered, one fact per card. The rules are in `docs/card-guidance.md`.
+- Sessions run recall, a problem before any teaching, the key ideas, a teach-back, an exercise and a reflection.
 - Right-click highlighted text to ask a side question or save a note.
-- Mentions like "Figure 1-18" open the figure.
 - A code editor formats and runs Python, JavaScript and SQL in the browser.
 
 ## Requirements
