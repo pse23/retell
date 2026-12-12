@@ -91,6 +91,8 @@ export function parseTutor(text) {
     .replace(/<!--\s*insight:\s*([\s\S]*?)-->/gi, (_, g) => { insights.push(g.trim()); return ''; })
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<!--[\s\S]*$/, '') // a marker still streaming in
+    .replace(/<?\b(thinking[\w-]*|reasoning|scratchpad|analysis)>[\s\S]*?<\/\1>\s*/gi, '') // planning notes, as stripPlanning on the server
+    .replace(/^\s*<?(thinking[\w-]*|reasoning|scratchpad|analysis)>[\s\S]*$/i, '') // one still streaming in
     .trim();
   return { clean, gaps, insights };
 }
@@ -160,6 +162,7 @@ export const Icon = {
   tutor: html`<svg class="av" viewBox="0 0 32 32" role="img" aria-label="Tutor"><rect width="32" height="32" rx="10" fill="#1f2c55"/><path d="M9 11h14M9 16h9M9 21h5" stroke="#ffe14a" stroke-width="2.4" stroke-linecap="round"/></svg>`,
   send: html`<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   stop: html`<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.5" fill="#fff"/></svg>`,
+  mic: html`<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.25" y="2.5" width="5.5" height="9.5" rx="2.75" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
   insight: html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   gap: html`<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 6v4M6 8h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   up: html`<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3.5 8.5 7 5l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,

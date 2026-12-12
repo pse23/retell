@@ -43,19 +43,24 @@ Yellow is never decoration. If something is yellow, it is either where you are o
 - Above 980px, pages have a content column and a 372px side column. At 980px and narrower they stack into one column. The session becomes a chat panel one screen tall, its log scrolling inside it and the composer at its foot, with the side panels below. That breakpoint also appears once in `public/app.js`, which keeps the composer in view.
 - The app stops widening at 1600px. Long text keeps a reading measure: chapter summaries 75ch, tutor messages 74ch, and your answers end where the composer ends.
 - The chapter strip fits its row whatever the chapter count. Segments get their minimum width from the count, and each segment shows its number, and the current chapter its title, only when it has room.
-- The step track drops step names as it narrows: first all but the current one, then all of them.
+- The step track, shown only on the capstone and on sessions without a checklist, drops step names as it narrows: first all but the current one, then all of them.
 - Tables in messages, cards and the chapter text scroll sideways inside their own box.
 - On touch screens, targets are at least 44px and form text is 16px, so iOS does not zoom in on focus. Mouse and trackpad keep the denser sizes.
 
 ## Components
 
-- Step track: numbered circles joined by lines; done steps navy, the current step yellow.
+- Coverage bar: the top of a chapter session. One rounded segment per key idea and skill, navy once the tutor has covered it, in whatever order the conversation reached it, with "3 of 7 covered" beside it. Hovering a segment names the item; the Covered so far panel lists them all.
+- Step track: numbered circles joined by lines; done steps navy, the current step yellow. It tops the capstone and sessions without a checklist.
 - Tutor messages carry the navy tutor mark; your messages are navy-tinted bubbles on the right.
 - Page citations like "(p. 87)" in tutor messages become yellow chips that open the chapter text at that page.
 - Code: the editor panel takes the answer box's place, on the same soft panel, with a language menu, Format and Run (the one navy button), and output on navy below. Token colours come from the palette and are shared by the editor and by code blocks: keywords navy, strings green, numbers amber, types in highlighter ink, comments muted italic. Code blocks carry an Edit and run button underneath; your own code shows on white inside your message, and its output on navy under an Output caption.
 - Figure mentions like "Figure 1-18" are yellow chips with an image mark. Hover or focus shows a preview with the caption; click opens a viewer, or scrolls to the figure when the chip is in the chapter text. Figures in the chapter text sit on white with a muted caption, and the one jumped to gets the yellow outline.
 - Gap notes are amber chips under the tutor message that noticed the gap. Notes of your own correct reasoning are green chips with a tick. Both carry only the note itself; the colour and icon say what it is, and screen readers hear the kind first.
 - Cards: soft panels with tags, then Keep (navy), Edit, and Discard.
+- Adding something other than a file: a panel under the library title, or under the drop zone when the library is empty. Three outlined pills choose A link, Pasted text or A topic; the chosen one turns navy. Each shows its own fields with a hint under the label, then one navy button.
+- A topic's book page says course and parts where a book says book and chapters, shows no word counts, and Show the chapter becomes Show the outline.
+- Settings has an AI backend panel: a menu of backends, with the ones not set up greyed out, the model field, and what the chosen backend is connected to.
+- Speaking an answer: an outlined round microphone button sits beside Send. While it listens it turns navy with a stop square and a slow halo, and the line under the box says Listening with the time. The text lands at the end of the answer box, for editing before sending.
 - Highlights: right-clicking selected text in the conversation or the chapter opens a small menu (Ask about this, Save as a note, Copy). Asking or saving opens a panel beside the highlight, a sheet along the bottom on a phone. On touch screens a navy bar with Ask and Note sits under the selection.
 - Notes: the kept passage first, in highlighter yellow when it is the book's own text and neutral when it came from the conversation, then your note or the question and its answer. Class names for where a passage came from are `from-session` and `from-chapter`, because `.session` and `.chapter` are already layouts.
 

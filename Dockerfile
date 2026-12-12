@@ -11,8 +11,11 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
  && npm cache clean --force
 
 WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+COPY package.json package-lock.json .npmrc ./
+# Whisper needs only ONNX Runtime's Linux binaries; transformers.js bundles the
+# web runtime it would otherwise load from onnxruntime-web.
+RUN npm ci --omit=dev && npm cache clean --force \
+ && rm -rf node_modules/onnxruntime-node/bin/napi-v6/darwin node_modules/onnxruntime-node/bin/napi-v6/win32 node_modules/onnxruntime-web
 # Owned by the runtime user so `docker compose watch` can sync edits into place.
 COPY --chown=node:node server ./server
 COPY --chown=node:node public ./public

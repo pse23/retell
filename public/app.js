@@ -7,6 +7,7 @@ import {
 import { Highlights, NotesPanel, NoteItem } from './notes.js';
 import { FigureLayer } from './figures.js';
 import { CodePanel, highlightCodeIn } from './code.js';
+import { useVoice, canRecord } from './voice.js';
 
 // ---------- routing ----------
 function useRoute() {
@@ -83,10 +84,63 @@ function Importer({ onImported, big = false }) {
   </div>`;
 }
 
+// Starting from something other than a file: an article's link, text pasted
+// in, or a topic with no text at all.
+const SOURCES = [
+  ['link', 'A link'],
+  ['text', 'Pasted text'],
+  ['topic', 'A topic'],
+];
+
+function AddOther({ onAdded, onCancel }) {
+  const [mode, setMode] = useState('link');
+  const [f, setF] = useState({ url: '', title: '', text: '', topic: '', goal: '' });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const ready = mode === 'link' ? f.url.trim() : mode === 'text' ? f.text.trim() : f.topic.trim();
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setErr(null);
+    setBusy(true);
+    try {
+      const book = mode === 'link' ? await api('POST', '/api/books/link', { url: f.url })
+        : mode === 'text' ? await api('POST', '/api/books/text', { title: f.title, text: f.text })
+          : await api('POST', '/api/books/topic', { topic: f.topic, goal: f.goal });
+      setF({ url: '', title: '', text: '', topic: '', goal: '' });
+      onAdded?.(book);
+    } catch (x) { setErr(x.message); } finally { setBusy(false); }
+  };
+
+  return html`<form class="panel add-other" onSubmit=${submit}>
+    <div class="choices" role="group" aria-label="Start from">
+      ${SOURCES.map(([k, label]) => html`<button type="button" class="btn" aria-pressed=${mode === k} onClick=${() => { setMode(k); setErr(null); }}>${label}</button>`)}
+    </div>
+    ${mode === 'link' && html`
+      <label class="field">Link to an article<span class="hint">Retell keeps the article and leaves out the site's menus and comments. A link to an EPUB or PDF imports the file.</span>
+        <input type="url" placeholder="https://" value=${f.url} onInput=${set('url')} /></label>`}
+    ${mode === 'text' && html`
+      <label class="field">Title<span class="hint">Leave it blank to use the first heading or line.</span><input type="text" value=${f.title} onInput=${set('title')} /></label>
+      <label class="field">Text<span class="hint">Notes, a transcript, anything copied. Markdown headings split a long text into chapters.</span>
+        <textarea rows="8" value=${f.text} onInput=${set('text')}></textarea></label>`}
+    ${mode === 'topic' && html`
+      <label class="field">Topic<span class="hint">There is no text behind a topic. Retell outlines a course, and the tutor teaches each part from what it knows.</span>
+        <input type="text" placeholder="For example: consistent hashing" value=${f.topic} onInput=${set('topic')} /></label>
+      <label class="field">What you want from it<span class="hint">Optional. The outline is shaped around it.</span>
+        <input type="text" placeholder="For example: explain it in a system design interview" value=${f.goal} onInput=${set('goal')} /></label>`}
+    ${err && html`<p class="notice error">${err}</p>`}
+    <div class="row">
+      <button type="submit" class="btn primary" disabled=${busy || !ready}>${busy ? (mode === 'link' ? 'Fetching…' : 'Adding…') : mode === 'topic' ? 'Outline the course' : 'Add it'}</button>
+      ${onCancel && html`<button type="button" class="btn ghost" disabled=${busy} onClick=${onCancel}>Cancel</button>`}
+    </div>
+  </form>`;
+}
+
 function JobStatus({ book, onRetry }) {
   if (book.status === 'mapping' || book.status === 'imported') {
     const j = book.job;
-    const stage = j?.stage === 'planning' ? 'Planning the book around your week' : j?.total ? `Reading chapters: ${j.done} of ${j.total}` : 'Starting';
+    const stage = j?.stage === 'outlining' ? 'Outlining the course' : j?.stage === 'planning' ? 'Planning the book around your week' : j?.total ? `Reading chapters: ${j.done} of ${j.total}` : 'Starting';
     return html`<p class="progress"><span class="spinner" aria-hidden="true"></span>${stage}…</p>`;
   }
   if (book.status === 'error') {
@@ -133,6 +187,7 @@ function BookCard({ book, index, total, onMove, reload }) {
 
 function LibraryPage() {
   const { data: books, reload, error } = useLoad(() => api('GET', '/api/books'), []);
+  const [adding, setAdding] = useState(false);
   const working = !!books?.some((b) => ['mapping', 'imported'].includes(b.status));
   usePoll(working, reload, 2000);
   const move = async (book, to) => { await api('PATCH', `/api/books/${book.id}`, { queue_pos: to }); reload(); };
@@ -141,7 +196,11 @@ function LibraryPage() {
   if (!books) return html`<main class="main single"><p class="empty">Loading…</p></main>`;
   if (!books.length) {
     return html`<main class="main">
-      <div class="stack"><${Importer} big=${true} onImported=${reload} /></div>
+      <div class="stack">
+        <${Importer} big=${true} onImported=${reload} />
+        <h2 class="add-or">Or start from a link, pasted text or a topic</h2>
+        <${AddOther} onAdded=${reload} />
+      </div>
       <aside class="stack"><${HowItWorks} /></aside>
     </main>`;
   }
@@ -149,7 +208,13 @@ function LibraryPage() {
   const rest = books.filter((b) => b.status === 'done' || b.status === 'shelved');
   return html`<main class="main">
     <div class="stack">
-      <div class="page-title"><h1>Your books</h1><${Importer} onImported=${reload} /></div>
+      <div class="page-title"><h1>Your books</h1>
+        <div class="row">
+          <button class="btn" aria-expanded=${adding} onClick=${() => setAdding(!adding)}>A link, text or topic</button>
+          <${Importer} onImported=${reload} />
+        </div>
+      </div>
+      ${adding && html`<${AddOther} onAdded=${() => { setAdding(false); reload(); }} onCancel=${() => setAdding(false)} />`}
       ${active.map((b, i) => html`<${BookCard} key=${b.id} book=${b} index=${i} total=${active.length} onMove=${move} reload=${reload} />`)}
       ${rest.length > 0 && html`<h2 style="margin: 12px 4px 0; font-size: 18px">Finished and shelved</h2>`}
       ${rest.map((b) => html`<${BookCard} key=${b.id} book=${b} index=${0} total=${1} onMove=${() => {}} reload=${reload} />`)}
@@ -162,11 +227,11 @@ function HowItWorks() {
   return html`<section class="panel">
     <h2>How a session runs</h2>
     <ol class="outcomes" style="color: var(--muted); font-size: 15px">
-      <li>Recall from earlier chapters, then a problem to try before you are taught anything.</li>
-      <li>Each key idea is told, shown with the book's example, then tried by you and checked against the book's method.</li>
-      <li>You teach the chapter to a new colleague, who asks the questions that find the gaps.</li>
+      <li>A problem to try before you are taught anything. From there the conversation follows your lead.</li>
+      <li>Each key idea is told, shown with an example, then tried by you and checked.</li>
+      <li>At some point you teach it to a new colleague, who asks the questions that find the gaps.</li>
       <li>An exercise you attempt, get tested on, and revise. Conversations and judgment calls become role-play.</li>
-      <li>You look back on what was hard and where it applies. Then you keep the cards worth remembering.</li>
+      <li>At the end you look back on what was hard and where it applies. Then you keep the cards worth remembering.</li>
     </ol>
   </section>`;
 }
@@ -195,6 +260,8 @@ function BookPage({ id }) {
   const open = (ch) => act(() => startSession({ chapterId: ch.id }));
   const next = nextUnit(book);
   const openSession = (chId) => book.open_sessions?.find((s) => s.chapter_id === chId);
+  // A topic is a course of parts, with no text to count.
+  const topic = book.format === 'topic';
 
   return html`<${BookBar} book=${book} />
   <main class="main">
@@ -203,7 +270,7 @@ function BookPage({ id }) {
       ${(working || book.status === 'error') && html`<section class="panel"><${JobStatus} book=${book} onRetry=${() => act(() => api('POST', `/api/books/${id}/map`))} /></section>`}
 
       <section class="panel">
-        <h2>What do you want from this book?</h2>
+        <h2>What do you want from this ${topic ? 'course' : 'book'}?</h2>
         <p class="sub">The plan decides which chapters get a full session, a short one, or none, based on this.</p>
         <textarea rows="2" placeholder="For example: design backpressure for our ingestion service and explain the trade-offs to the team" value=${goalValue}
           onInput=${(e) => setGoal(e.target.value)}></textarea>
@@ -212,14 +279,14 @@ function BookPage({ id }) {
           ${book.overview && html`<button class="btn ghost" disabled=${working} onClick=${() => act(() => api('POST', `/api/books/${id}/plan`))}>Replan</button>`}
         </div>
         ${book.overview && html`
-          <h3>The book in brief</h3>
+          <h3>${topic ? 'The course in brief' : 'The book in brief'}</h3>
           <p style="margin: 0">${book.overview.big_picture}</p>
           ${book.overview.outcomes?.length > 0 && html`<h3>By the end you will be able to</h3>
             <ul class="outcomes">${book.overview.outcomes.map((o) => html`<li>${o}</li>`)}</ul>`}`}
       </section>
 
       <section class="panel">
-        <div class="spread"><h2>Chapters</h2><span class="hint">${plural(book.sessions_left, 'session')} to go</span></div>
+        <div class="spread"><h2>${topic ? 'Parts' : 'Chapters'}</h2><span class="hint">${plural(book.sessions_left, 'session')} to go</span></div>
         <ol class="chapters">
           ${book.chapters.map((ch) => {
             const isNext = next?.chapter?.id === ch.id;
@@ -231,7 +298,7 @@ function BookPage({ id }) {
                 <div class="meta">
                   ${ch.status === 'done' && html`<span class="tag done">Done</span>`}
                   ${ch.triage && html`<span class=${`tag ${ch.triage}`} title=${ch.triage_reason || ''}>${{ core: 'Full session', skim: 'Short session', skip: 'Skip' }[ch.triage]}</span>`}
-                  <span>${ch.words.toLocaleString()} words${ch.page_start ? ` · pages ${ch.page_start}–${ch.page_end}` : ''}</span>
+                  ${!topic && html`<span>${ch.words.toLocaleString()} words${ch.page_start ? ` · pages ${ch.page_start}–${ch.page_end}` : ''}</span>`}
                 </div>
                 ${ch.map?.summary && html`<p class="summary">${ch.map.summary}</p>`}
                 ${ch.map && html`<details class="details">
@@ -255,7 +322,7 @@ function BookPage({ id }) {
           })}
           ${book.chapters.length > 0 && html`<li class=${`chapter ${book.capstone_done ? 'done' : ''} ${next?.capstone ? 'is-next' : ''}`}>
             <span class="n">★</span>
-            <div><h3>The whole book</h3>
+            <div><h3>${topic ? 'The whole course' : 'The whole book'}</h3>
               <p class="summary">${book.overview?.capstone || 'Explain how the book fits together and solve one problem that needs several chapters.'}</p></div>
             <div class="acts"><button class=${`btn ${next?.capstone ? 'hl' : ''}`} onClick=${() => act(() => startSession({ bookId: book.id, capstone: true }))}>${book.capstone_done ? 'Again' : 'Start'}</button></div>
           </li>`}
@@ -272,6 +339,7 @@ function BookPage({ id }) {
         <h2>Book</h2>
         <div class="row">
           ${book.format === 'pdf' && html`<a class="btn" href=${`/api/books/${id}/source`} target="_blank" rel="noopener">Open the PDF</a>`}
+          ${book.format === 'web' && book.file_name && html`<a class="btn" href=${book.file_name} target="_blank" rel="noopener noreferrer">Open the article</a>`}
           ${book.status === 'shelved'
             ? html`<button class="btn" onClick=${() => act(() => api('PATCH', `/api/books/${id}`, { status: 'ready' }))}>Back to the queue</button>`
             : book.status !== 'done' && html`<button class="btn" onClick=${() => act(() => api('PATCH', `/api/books/${id}`, { status: 'shelved' }))}>Put on the shelf</button>`}
@@ -302,6 +370,18 @@ function Track({ kind, phase }) {
       return html`${i > 0 && html`<div class=${`bar ${at >= i ? 'done' : ''}`}></div>`}
         <div class=${`step ${state}`} aria-current=${state === 'now' ? 'step' : undefined}><span class="num">${i + 1}</span><span class="label">${label}</span></div>`;
     })}
+  </div>`;
+}
+
+// A chapter session follows the conversation, so the bar shows what it has
+// covered: one segment per key idea and skill, filled as the tutor marks it,
+// in whatever order. Sessions without a checklist (the capstone, and sessions
+// started before checklists existed) keep the step track.
+function Coverage({ checklist }) {
+  const done = checklist.filter((c) => c.covered).length;
+  return html`<div class="coverage">
+    <ol class="segs" aria-hidden="true">${checklist.map((c) => html`<li class=${c.covered ? 'done' : ''} title=${c.text}></li>`)}</ol>
+    <span class="count">${done} of ${checklist.length} covered</span>
   </div>`;
 }
 
@@ -343,11 +423,12 @@ function SourceDrawer({ session, page, fig, onClose }) {
   const rendered = renderMarkdown(text.replace(/^\[p\. (\d+)\]$/gm, (_, n) => `@@PG${n}@@`), { figs: true })
     .replace(/<p>@@PG(\d+)@@<\/p>|@@PG(\d+)@@/g, (_, a, b) => `<span class="pg${Number(a || b) === Number(page) ? ' target' : ''}" data-pg="${a || b}">Page ${a || b}</span>`);
   return html`<div class="drawer-back" onClick=${onClose}></div>
-    <aside class="drawer" role="dialog" aria-label="Chapter text">
+    <aside class="drawer" role="dialog" aria-label=${session.book.format === 'topic' ? 'Outline' : 'Chapter text'}>
       <header>
         <h2>${ch ? `${ch.seq}. ${shortTitle(ch.title)}` : 'Whole book'}</h2>
         <div class="row">
           ${session.book.format === 'pdf' && html`<a class="btn" target="_blank" rel="noopener" href=${`/api/books/${session.book.id}/source#page=${page || ch?.page_start || 1}`}>Open PDF${page ? ` at p. ${page}` : ''}</a>`}
+          ${session.book.url && html`<a class="btn" target="_blank" rel="noopener noreferrer" href=${session.book.url}>Open the article</a>`}
           <button class="btn ghost" aria-label="Close" onClick=${onClose}>${Icon.close}</button>
         </div>
       </header>
@@ -380,6 +461,22 @@ function SessionPage({ id }) {
   const composer = useRef(null);
   const cardsPanel = useRef(null);
   const started = useRef(false);
+
+  // After text arrives in the answer box from elsewhere: fit the box to it and
+  // put the caret at the end.
+  const settleAnswer = () => requestAnimationFrame(() => {
+    const t = answer.current;
+    if (!t) return;
+    t.style.height = 'auto';
+    t.style.height = `${t.scrollHeight}px`;
+    t.focus();
+    t.setSelectionRange(t.value.length, t.value.length);
+  });
+  // A spoken answer goes after anything already written, for you to edit and send.
+  const voice = useVoice((text) => {
+    setDraft((d) => (d.trim() ? `${d.replace(/\s+$/, '')}${/\n$/.test(d) ? '\n' : ' '}${text}` : text));
+    settleAnswer();
+  });
 
   // The log always scrolls on its own. At 980px and narrower (the breakpoint
   // in style.css) the page stacks and scrolls too, so the composer is also
@@ -501,14 +598,7 @@ function SessionPage({ id }) {
   const addCode = (text) => {
     setDraft((d) => (d.trim() ? `${d.replace(/\s+$/, '')}\n\n${text}\n` : `${text}\n`));
     setCode(null);
-    requestAnimationFrame(() => {
-      const t = answer.current;
-      if (!t) return;
-      t.style.height = 'auto';
-      t.style.height = `${t.scrollHeight}px`;
-      t.focus();
-      t.setSelectionRange(t.value.length, t.value.length);
-    });
+    settleAnswer();
   };
   const updateCard = (c) => { setSession({ ...session, cards: session.cards.map((x) => (x.id === c.id ? c : x)) }); setTick((t) => t + 1); };
 
@@ -518,7 +608,9 @@ function SessionPage({ id }) {
   ${book ? html`<${BookBar} book=${book} currentId=${session.chapter?.id} />` : html`<div class="bookbar"><h1>${session.book.title}</h1></div>`}
   <main class="main">
     <section class="session" aria-label=${`Session on ${title}`}>
-      <${Track} kind=${session.kind} phase=${session.phase} />
+      ${session.checklist?.length
+        ? html`<${Coverage} checklist=${session.checklist} />`
+        : html`<${Track} kind=${session.kind} phase=${session.phase} />`}
       <div class="log" role="log" aria-live="polite" ref=${log} onClick=${onLogClick}>
         ${msgs.map((m) => (m.role === 'tutor'
           ? html`<${TutorMessage} key=${m.id} text=${m.content} />`
@@ -536,6 +628,9 @@ function SessionPage({ id }) {
           <textarea id="answer" ref=${answer} rows="2" placeholder=${busy ? 'The tutor is answering…' : 'Answer in your own words'} value=${draft}
             onInput=${(e) => { setDraft(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${e.target.scrollHeight}px`; }}
             onKeyDown=${onKey}></textarea>
+          ${canRecord() && html`<button type="button" class=${`mic ${voice.phase}`} aria-label="Speak your answer" aria-pressed=${voice.phase === 'listening'}
+            disabled=${voice.phase === 'starting' || voice.phase === 'writing'} onClick=${voice.toggle}>
+            ${voice.phase === 'listening' ? Icon.stop : voice.phase === 'writing' ? html`<span class="spinner" aria-hidden="true"></span>` : Icon.mic}</button>`}
           ${busy
             ? html`<button type="button" class="send" aria-label="Stop" onClick=${() => abort.current?.abort()}>${Icon.stop}</button>`
             : html`<button type="submit" class="send" aria-label="Send" disabled=${!draft.trim()}>${Icon.send}</button>`}
@@ -543,10 +638,11 @@ function SessionPage({ id }) {
         <div class="under">
           ${session.kind === 'core' && !['exercise', 'reflect', 'wrap'].includes(session.phase) && html`<button class="btn" disabled=${busy || !answered} onClick=${() => quick('Skip ahead to the exercise, please.')}>Skip to exercise</button>`}
           ${!code && html`<button class="btn" onClick=${() => setCode({ nonce: 0 })}>Write code</button>`}
-          <button class="btn" onClick=${() => setDrawer({ page: null })}>Show the chapter</button>
+          <button class="btn" onClick=${() => setDrawer({ page: null })}>${session.book.format === 'topic' ? 'Show the outline' : 'Show the chapter'}</button>
           <button class="btn" disabled=${busy || cardsBusy || !answered} onClick=${askCards}>${cardsBusy ? 'Making cards…' : session.cards.length ? 'Make more cards' : 'Make cards'}</button>
           <button class="btn ghost" disabled=${busy} onClick=${() => setFinishing(true)}>Finish session</button>
-          <span class="hint keys">Ctrl+Enter sends</span>
+          ${!voice.status && html`<span class="hint keys">Ctrl+Enter sends</span>`}
+          <span class="hint voice-status" aria-live="polite">${voice.status}${voice.timer && html` <span class="timer" aria-hidden="true">${voice.timer}</span>`}</span>
         </div>
         ${confirmCards && html`<div class="finishbar coverbar">
           <span>Not covered yet, so no cards for: ${uncovered.map((c) => c.text).join('; ')}.</span>
@@ -678,10 +774,10 @@ function SettingsPage() {
     try { setData(await api('PUT', '/api/settings', f)); setForm(null); setMsg({ kind: 'ok', text: 'Saved.' }); } catch (x) { setMsg({ kind: 'error', text: x.message }); }
   };
   const runTest = async () => {
-    setTest({ kind: '', text: 'Asking Claude…' });
+    setTest({ kind: '', text: 'Asking the model…' });
     try {
       const r = await api('POST', '/api/status/test');
-      setTest({ kind: 'ok', text: `Claude answered${r.apiKeySource === 'none' ? ', using your Claude login' : r.apiKeySource ? `, using ${r.apiKeySource}` : ''}.` });
+      setTest({ kind: 'ok', text: `The model answered${r.apiKeySource === 'none' ? ', using your Claude login' : r.apiKeySource ? `, using ${r.apiKeySource}` : ''}.` });
     } catch (x) { setTest({ kind: 'error', text: x.message }); }
     reloadStatus();
   };
@@ -694,14 +790,18 @@ function SettingsPage() {
       <div class="page-title"><h1>Settings</h1><button class="btn primary" type="submit" disabled=${!form}>Save</button></div>
       ${msg && html`<p class=${`notice ${msg.kind}`}>${msg.text}</p>`}
       <section class="panel">
-        <h2>Claude</h2>
-        <p class="sub">Retell talks to Claude through Claude Code on this machine, using the account you logged in with. No API key is involved, and any key in your environment is ignored.</p>
+        <h2>AI backend</h2>
+        <p class="sub">${BACKEND_ABOUT[f.backend] ?? BACKEND_ABOUT['claude-code']}</p>
         <div class="grid2">
-          <label class="field">Model<span class="hint">Blank uses Claude Code's default. Examples: opus, sonnet</span><input type="text" value=${f.model} onInput=${set('model')} /></label>
-          <div class="field" style="align-content: start">Claude Code
-            <span class="hint">${status ? (status.cli ? `Installed: ${status.cli}` : 'Not found. Install Claude Code, or set CLAUDE_BIN when starting Retell.') : 'Checking…'}</span>
-            <div class="row"><button class="btn" type="button" onClick=${runTest}>Test the connection</button></div>
-          </div>
+          <label class="field">Backend<span class="hint">Others appear once their variables are set. See the README.</span>
+            <select value=${f.backend} onChange=${set('backend')}>
+              ${BACKENDS.map(([k, label]) => html`<option value=${k} disabled=${status && !status.available?.[k]}>${label}</option>`)}
+            </select></label>
+          <label class="field">Model<span class="hint">${MODEL_HINT[f.backend] ?? MODEL_HINT['claude-code']}</span><input type="text" value=${f.model} disabled=${f.backend === 'command'} onInput=${set('model')} /></label>
+        </div>
+        <div class="field" style="margin-top: 14px">
+          <span class="hint">${status ? backendDetail(f.backend, status) : 'Checking…'}</span>
+          <div class="row"><button class="btn" type="button" onClick=${runTest}>Test the connection</button>${form && html`<span class="hint">Save first if you changed the backend or model.</span>`}</div>
         </div>
         ${test && html`<p class=${`notice ${test.kind}`} style="margin-top: 12px">${test.text}</p>`}
         ${!test && status?.lastError && html`<p class="notice error" style="margin-top: 12px">Last problem: ${status.lastError}</p>`}
@@ -721,6 +821,27 @@ function SettingsPage() {
       <p class="hint" style="margin: 0 4px">Your books, sessions and cards are stored in ${status?.dataDir ?? 'the data folder'}.</p>
     </form>
   </main>`;
+}
+
+const BACKENDS = [
+  ['claude-code', 'Claude Code'],
+  ['openai', 'OpenAI-compatible API'],
+  ['command', 'A command'],
+];
+const BACKEND_ABOUT = {
+  'claude-code': 'Retell talks to Claude through Claude Code on this machine, using the account you logged in with. No API key is involved, and any key in your environment is ignored.',
+  openai: 'Retell sends each request to an OpenAI-compatible server: OpenAI, OpenRouter, Groq, Gemini, or a local one such as Ollama or LM Studio. Chapter text and your answers go to that server.',
+  command: 'Retell runs a command for each request, sends the prompt on its input and reads the reply from its output. Agent CLIs such as omp work this way. Chapter text and your answers go wherever that command sends them.',
+};
+const MODEL_HINT = {
+  'claude-code': "Blank uses Claude Code's default. Examples: opus, sonnet",
+  openai: 'Required. The name the server knows, such as gpt-5.2 or llama3.1',
+  command: 'Not used. Put the model in RETELL_COMMAND.',
+};
+function backendDetail(backend, status) {
+  if (backend === 'openai') return status.openaiBaseUrl ? `Server: ${status.openaiBaseUrl}` : 'Not set up. Set RETELL_OPENAI_BASE_URL when starting Retell.';
+  if (backend === 'command') return status.command ? `Command: ${status.command}` : 'Not set up. Set RETELL_COMMAND when starting Retell.';
+  return status.cli ? `Claude Code installed: ${status.cli}` : 'Claude Code was not found. Install it, or set CLAUDE_BIN when starting Retell.';
 }
 
 // ---------- shell ----------

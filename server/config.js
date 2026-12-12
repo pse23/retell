@@ -12,3 +12,17 @@ export const HOST = env.HOST || '127.0.0.1';
 export const CLAUDE_BIN = env.CLAUDE_BIN || 'claude';
 // When set, every request needs this password (HTTP basic auth, any username).
 export const PASSWORD = env.RETELL_PASSWORD || '';
+// The Whisper model for speaking answers, from Hugging Face's onnx-community
+// conversions. The default is English only; onnx-community/whisper-small
+// understands other languages too.
+export const WHISPER_MODEL = env.WHISPER_MODEL || 'onnx-community/whisper-small.en';
+// Other AI backends, chosen in Settings. They are configured here, not in the
+// browser, so a settings page reachable over the network can never point
+// Retell at a new program or endpoint.
+// Any server with the OpenAI chat completions API: OpenAI, OpenRouter, Groq,
+// Gemini's compatible endpoint, Ollama (http://localhost:11434/v1), LM Studio.
+export const OPENAI_BASE_URL = (env.RETELL_OPENAI_BASE_URL || (env.RETELL_OPENAI_API_KEY ? 'https://api.openai.com/v1' : '')).replace(/\/+$/, '');
+export const OPENAI_API_KEY = env.RETELL_OPENAI_API_KEY || '';
+// A command that reads a prompt on stdin and prints the reply, such as
+// `omp -p --no-session --no-tools --model openai/gpt-5.2`.
+export const MODEL_COMMAND = env.RETELL_COMMAND || '';

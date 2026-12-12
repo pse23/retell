@@ -88,7 +88,10 @@ CREATE INDEX IF NOT EXISTS idx_notes_book ON notes(book_id, chapter_id, id);
 `;
 
 export const DEFAULT_SETTINGS = {
-  model: '',           // empty means Claude Code's default model
+  // Which AI backend runs the tutor: claude-code, openai (any OpenAI-compatible
+  // server) or command (a CLI such as omp). RETELL_BACKEND sets the starting value.
+  backend: process.env.RETELL_BACKEND || 'claude-code',
+  model: '',           // empty means Claude Code's default model; the others need one
   deck_root: 'Books',
   // AnkiConnect endpoint: desktop Anki with the AnkiConnect add-on, or the
   // headless anki-connect-server (http://127.0.0.1:8765/api).

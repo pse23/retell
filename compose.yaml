@@ -14,8 +14,15 @@ services:
     ports:
       - "127.0.0.1:4317:4317"
     environment:
-      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?Run `claude setup-token` and put the token in .env}
+      # For the Claude Code backend: a token from `claude setup-token`.
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       RETELL_PASSWORD: ${RETELL_PASSWORD:-}
+      # Other backends, chosen in Settings (see the README). Ollama on this
+      # machine is http://host.docker.internal:11434/v1 from inside the container.
+      RETELL_BACKEND: ${RETELL_BACKEND:-}
+      RETELL_OPENAI_BASE_URL: ${RETELL_OPENAI_BASE_URL:-}
+      RETELL_OPENAI_API_KEY: ${RETELL_OPENAI_API_KEY:-}
+      RETELL_COMMAND: ${RETELL_COMMAND:-}
       # The Anki container below, reached over the compose network.
       RETELL_ANKI_URL: http://anki:8765/api
     volumes:

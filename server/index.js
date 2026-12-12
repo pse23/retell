@@ -1,9 +1,9 @@
 import { createApp } from './app.js';
-import { DATA_DIR, PORT, HOST, PASSWORD } from './config.js';
+import { DATA_DIR, PORT, HOST, PASSWORD, WHISPER_MODEL } from './config.js';
 import { cliVersion } from './claude.js';
 import { log } from './log.js';
 
-const { app, library } = createApp({ dataDir: DATA_DIR, password: PASSWORD });
+const { app, library } = createApp({ dataDir: DATA_DIR, password: PASSWORD, whisperModel: WHISPER_MODEL });
 library.resumeInterrupted();
 
 const loopback = ['127.0.0.1', 'localhost', '::1'].includes(HOST);

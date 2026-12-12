@@ -246,6 +246,11 @@ body.fixed-layout .side { min-height: 0; }
 @container (max-width: 540px) { .steps-3 .step:not(.now) .label { display: none; } }
 @container (max-width: 400px) { .bar { margin: 0 4px; min-width: 6px; } }
 @container (max-width: 300px) { .steps-5 .step .label { display: none; } }
+.coverage { display: flex; align-items: center; gap: 14px; padding: 16px 28px 14px; border-bottom: 1px solid var(--line); }
+.coverage .segs { flex: 1; display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.coverage .segs li { flex: 1; height: 8px; border-radius: 999px; background: var(--soft-2); transition: background .3s; }
+.coverage .segs li.done { background: var(--ink); }
+.coverage .count { color: var(--muted); font-size: 14.5px; font-weight: 600; white-space: nowrap; }
 
 .log { overflow-y: auto; padding: 18px 28px 24px; }
 .log > * { max-width: 74ch; }
@@ -290,6 +295,16 @@ body.fixed-layout .side { min-height: 0; }
 .send:hover:not(:disabled) { background: var(--ink-2); }
 .send:active:not(:disabled) { transform: scale(.95); }
 .send svg { width: 20px; height: 20px; }
+/* Speaking an answer: outlined at rest, navy with a slow halo while it listens. */
+.mic { width: 44px; height: 44px; border-radius: 50%; border: 1.5px solid var(--line-2); background: transparent; color: var(--ink); display: grid; place-items: center; flex: none; transition: background .15s, border-color .15s; }
+.mic:hover:not(:disabled) { background: var(--soft-2); border-color: var(--ink-2); }
+.mic svg { width: 20px; height: 20px; }
+.mic.listening { background: var(--ink); border-color: var(--ink); animation: listening 1.6s ease-in-out infinite; }
+.mic.listening:hover:not(:disabled) { background: var(--ink-2); border-color: var(--ink-2); }
+.mic.writing:disabled { opacity: 1; cursor: progress; }
+@keyframes listening { 50% { box-shadow: 0 0 0 6px var(--ink-soft); } }
+.voice-status { color: var(--muted); }
+.voice-status .timer { font-variant-numeric: tabular-nums; }
 .under { display: flex; gap: 8px; align-items: center; margin-top: 10px; padding-left: 4px; flex-wrap: wrap; }
 .finishbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--soft); border-radius: var(--r-lg); padding: 10px 14px; margin-top: 10px; font-size: 14.5px; }
 
@@ -446,7 +461,7 @@ body.fixed-layout .side { min-height: 0; }
      the composer stays at its foot, and the cards follow below. */
   body.fixed-layout .session { height: calc(100vh - 16px); height: calc(100dvh - 16px); min-height: 380px; }
   .card-list { overflow: visible; }
-  .track { padding: 14px 16px 12px; }
+  .track, .coverage { padding: 14px 16px 12px; }
   .log { padding: 14px 16px 20px; }
   .msg { grid-template-columns: 26px minmax(0, 1fr); gap: 10px; }
   .msg .av { width: 26px; height: 26px; }
@@ -484,3 +499,9 @@ body.fixed-layout .side { min-height: 0; }
 @media (hover: none) and (pointer: coarse) {
   .keys { display: none; }
 }
+
+/* Adding a link, pasted text or a topic */
+.add-other { display: grid; gap: 14px; }
+.choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.choices .btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.add-or { font-size: 17px; margin: 8px 4px 0; color: var(--muted); }

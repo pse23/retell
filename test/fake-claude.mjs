@@ -52,6 +52,17 @@ function main() {
         kind: 'concepts',
         difficulty: 2,
       };
+    } else if (props.big_picture && props.chapters?.items?.properties?.title) {
+      const topic = (stdin.match(/^Topic: (.*)$/m) || [])[1] || 'topic';
+      structured = {
+        big_picture: `A course on ${topic}.`,
+        outcomes: [`Explain ${topic}`],
+        chapters: [
+          { title: `What ${topic} is`, summary: 'The basics.', key_ideas: [{ idea: 'First idea', why: 'It matters.' }], skills: [], difficulty: 1, triage: 'skim', reason: 'Background.' },
+          { title: `Using ${topic}`, summary: 'Putting it to work.', key_ideas: [{ idea: 'Second idea', why: 'Also matters.' }], skills: ['Apply it'], difficulty: 2, triage: 'core', reason: 'The point of the course.' },
+        ],
+        capstone: `Use ${topic} on a real problem.`,
+      };
     } else if (props.big_picture) {
       const seqs = [...stdin.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
       structured = {
@@ -93,6 +104,11 @@ function main() {
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: `No conversation found with session ID: ${resume}` });
     process.exit(1);
   }
+  // The safety filter refusing a resumed conversation, as Claude Code reports it.
+  if (resume && stdin.includes('FLAGME')) {
+    out({ type: 'result', subtype: 'success', is_error: true, result: "API Error: Opus 5.5's safeguards flagged this message (https://www.anthropic.com/legal/aup). Details: [reasoning_extraction]" });
+    process.exit(1);
+  }
   const id = resume || sid || 'ephemeral';
   if (sid && !has('--no-session-persistence')) remember(sid);
   const system = flag('--system-prompt-file') ? fs.readFileSync(flag('--system-prompt-file'), 'utf8') : '';
@@ -100,7 +116,7 @@ function main() {
   const replay = stdin.includes('<transcript>');
   const reply = first && !replay
     ? `<!--phase:pretest-->\nBefore the chapter: what should a producer do when a bounded queue is full?${system.includes('<chapter>') ? '' : ' (no chapter)'}`
-    : `<!--phase:explain-->\nYou said: ${stdin.trim().split('\n').pop().slice(0, 60)}${replay ? ' (replayed)' : ''}\n<!--gap: missed wasted work--><!--covered: 1-->`;
+    : `${stdin.includes('LEAKPLAN') ? '<thinking_mode>Plan: ask about edge cases next.</thinking_mode>\n' : ''}<!--phase:explain-->\nYou said: ${stdin.trim().split('\n').pop().slice(0, 60)}${replay ? ' (replayed)' : ''}${replay && stdin.includes('thinking_mode') ? ' (saw planning)' : ''}\n<!--gap: missed wasted work--><!--covered: 1-->`;
   const pieces = reply.match(/.{1,12}/gs);
   for (const p of pieces) out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } } });
   result({ result: reply, session_id: id });

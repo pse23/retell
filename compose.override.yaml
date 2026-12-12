@@ -1,0 +1,14 @@
+# Live code for local use. Docker Compose merges this file into compose.yaml on
+# every `docker compose up`, so the container runs the server and pages from
+# this checkout: a saved change under server/ restarts the server, and a saved
+# change under public/ shows on the next page load. Open sessions pick up
+# prompt changes on their next message.
+#
+# Only changes to package.json, package-lock.json or the Dockerfile need
+# `docker compose up -d --build`.
+services:
+  retell:
+    volumes:
+      - ./server:/app/server:ro
+      - ./public:/app/public:ro
+    command: ["node", "--watch-path=server", "--disable-warning=ExperimentalWarning", "server/index.js"]

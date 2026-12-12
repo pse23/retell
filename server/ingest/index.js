@@ -4,9 +4,11 @@ import { parseEpub } from './epub.js';
 import { parsePdf } from './pdf.js';
 import { IngestError } from './markdown.js';
 import { figuresInText } from './figures.js';
+import { splitMarkdown } from './web.js';
 import { tx } from '../db.js';
 
 export { IngestError };
+export { fetchLink, parseText } from './web.js';
 
 // Bump when a parser fix changes the text chapters get. Books imported with an
 // older version are re-extracted from their stored source at startup, as long
@@ -67,33 +69,68 @@ function titleFromFileName(name) {
     .trim() || 'Untitled';
 }
 
+// What a book was made from. Files are parsed again when the parser changes;
+// an article or pasted text keeps its Markdown; a topic has no text at all.
+export const FILE_FORMATS = ['epub', 'pdf'];
+const SOURCE_EXT = { epub: 'epub', pdf: 'pdf', web: 'md', text: 'md' };
+
+export function sourceFile(dataDir, bookId, format) {
+  return SOURCE_EXT[format] ? path.join(bookDir(dataDir, bookId), `source.${SOURCE_EXT[format]}`) : null;
+}
+
+function saveBook(db, dataDir, { title, author = null, format, fileName = null, chapters, images = [], source }) {
+  const maxPos = db.prepare('SELECT COALESCE(MAX(queue_pos), 0) AS m FROM books').get().m;
+  const bookId = tx(db, () => {
+    const { lastInsertRowid } = db.prepare(
+      'INSERT INTO books (title, author, format, file_name, queue_pos, extract_version) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(title, author, format, fileName, maxPos + 1, EXTRACT_VERSION);
+    const id = Number(lastInsertRowid);
+    const ins = db.prepare(
+      'INSERT INTO chapters (book_id, seq, title, words, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    chapters.forEach((c, i) => ins.run(id, i + 1, c.title, c.words, c.pageStart ?? null, c.pageEnd ?? null));
+    return id;
+  });
+  const dir = bookDir(dataDir, bookId);
+  fs.mkdirSync(path.join(dir, 'chapters'), { recursive: true });
+  if (source != null) fs.writeFileSync(sourceFile(dataDir, bookId, format), source);
+  writeImages(dataDir, bookId, images);
+  chapters.forEach((c, i) => fs.writeFileSync(chapterFile(dataDir, bookId, i + 1), withImageUrls(c.markdown, bookId)));
+  return bookId;
+}
+
 export async function importBook(db, dataDir, { fileName, buffer }) {
   const format = detectFormat(buffer);
   if (!format) throw new IngestError('Only EPUB and PDF files can be imported.');
   const parsed = format === 'epub' ? parseEpub(buffer) : await parsePdf(buffer);
   if (!parsed.chapters.length) throw new IngestError('No text was found in this book.');
-
-  const title = parsed.title || titleFromFileName(fileName);
-  const maxPos = db.prepare('SELECT COALESCE(MAX(queue_pos), 0) AS m FROM books').get().m;
-
-  const bookId = tx(db, () => {
-    const { lastInsertRowid } = db.prepare(
-      'INSERT INTO books (title, author, format, file_name, queue_pos, extract_version) VALUES (?, ?, ?, ?, ?, ?)',
-    ).run(title, parsed.author, format, fileName || null, maxPos + 1, EXTRACT_VERSION);
-    const id = Number(lastInsertRowid);
-    const ins = db.prepare(
-      'INSERT INTO chapters (book_id, seq, title, words, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?)',
-    );
-    parsed.chapters.forEach((c, i) => ins.run(id, i + 1, c.title, c.words, c.pageStart ?? null, c.pageEnd ?? null));
-    return id;
+  return saveBook(db, dataDir, {
+    title: parsed.title || titleFromFileName(fileName),
+    author: parsed.author,
+    format,
+    fileName: fileName || null,
+    chapters: parsed.chapters,
+    images: parsed.images,
+    source: buffer,
   });
+}
 
-  const dir = bookDir(dataDir, bookId);
-  fs.mkdirSync(path.join(dir, 'chapters'), { recursive: true });
-  fs.writeFileSync(path.join(dir, `source.${format}`), buffer);
-  writeImages(dataDir, bookId, parsed.images);
-  parsed.chapters.forEach((c, i) => fs.writeFileSync(chapterFile(dataDir, bookId, i + 1), withImageUrls(c.markdown, bookId)));
-  return bookId;
+// An article fetched from a link ('web', fileName is the link) or text pasted
+// in ('text'), already turned into Markdown.
+export function importDocument(db, dataDir, { format, title, author = null, url = null, markdown }) {
+  const chapters = splitMarkdown(markdown, title);
+  return saveBook(db, dataDir, { title, author, format, fileName: url, chapters, source: markdown });
+}
+
+// A topic: a course with no text. Its parts are written by the outline job.
+export function createTopic(db, { topic, goal = '' }) {
+  const title = String(topic ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!title) throw new IngestError('Name a topic first.');
+  const maxPos = db.prepare('SELECT COALESCE(MAX(queue_pos), 0) AS m FROM books').get().m;
+  const { lastInsertRowid } = db.prepare(
+    "INSERT INTO books (title, format, goal, queue_pos, extract_version) VALUES (?, 'topic', ?, ?, ?)",
+  ).run(title, String(goal ?? '').trim().slice(0, 2000), maxPos + 1, EXTRACT_VERSION);
+  return Number(lastInsertRowid);
 }
 
 // Parse a book's stored source again and rewrite its chapter texts. Does
@@ -101,8 +138,12 @@ export async function importBook(db, dataDir, { fileName, buffer }) {
 export async function reextractBook(db, dataDir, bookId) {
   const book = db.prepare('SELECT id, format FROM books WHERE id = ?').get(bookId);
   if (!book) return { updated: 0, skipped: 'no such book' };
+  if (!FILE_FORMATS.includes(book.format)) {
+    db.prepare('UPDATE books SET extract_version = ? WHERE id = ?').run(EXTRACT_VERSION, bookId);
+    return { updated: 0, skipped: 'not made from a file' };
+  }
   const rows = db.prepare('SELECT id, seq, title FROM chapters WHERE book_id = ? ORDER BY seq').all(bookId);
-  const buffer = fs.readFileSync(path.join(bookDir(dataDir, bookId), `source.${book.format}`));
+  const buffer = fs.readFileSync(sourceFile(dataDir, bookId, book.format));
   const parsed = book.format === 'epub' ? parseEpub(buffer) : await parsePdf(buffer);
   const same = parsed.chapters.length === rows.length && parsed.chapters.every((c, i) => c.title === rows[i].title);
   if (!same) return { updated: 0, skipped: `the chapter list changed (${rows.length} stored, ${parsed.chapters.length} now)` };

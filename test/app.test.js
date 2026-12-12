@@ -28,10 +28,21 @@ let ctx;
 
 const fakeClaude = (opts) => runClaude({ ...opts, bin: FAKE });
 
+// Whisper stand-in: loads when released, reports download progress, and says
+// how much audio it got, with Whisper's leading space.
+const whisper = { loads: 0, runs: 0, release: null };
+const fakeWhisper = ({ onProgress }) => {
+  whisper.loads += 1;
+  onProgress({ status: 'progress_total', progress: 40 });
+  return new Promise((resolve) => {
+    whisper.release = () => resolve(async (samples) => { whisper.runs += 1; return ` Spoken words, ${samples.length} samples.`; });
+  });
+};
+
 before(async () => {
   const r = spawnSync(process.execPath, ['scripts/make-fixtures.mjs', fx], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  ctx = createApp({ dataDir, runClaude: fakeClaude, claudeBin: FAKE });
+  ctx = createApp({ dataDir, runClaude: fakeClaude, claudeBin: FAKE, loadWhisper: fakeWhisper });
   await new Promise((resolve) => { server = ctx.app.listen(0, '127.0.0.1', resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -251,6 +262,23 @@ test('when Claude Code has lost the conversation, the transcript is replayed int
   assert.doesNotMatch(next.streamed, /replayed/);
 });
 
+test('planning notes in a reply are not stored, and a flagged conversation is rebuilt without them', async () => {
+  const leaked = await turn(sessionId, 'LEAKPLAN please');
+  assert.equal(leaked.last.type, 'done', JSON.stringify(leaked.last));
+  const stored = leaked.last.session.messages.at(-1).content;
+  assert.doesNotMatch(stored, /thinking_mode|Plan: ask about/);
+  assert.match(stored, /^<!--phase:explain-->/);
+
+  const flagged = await turn(sessionId, 'FLAGME what next');
+  assert.equal(flagged.last.type, 'done', JSON.stringify(flagged.last));
+  assert.match(flagged.streamed, /\(replayed\)/);
+  assert.doesNotMatch(flagged.streamed, /saw planning/);
+  assert.ok(logLines.some((l) => /tutor_conversation_rebuilt/.test(l) && /reason=flagged/.test(l)));
+  const after = await turn(sessionId, 'And now?');
+  assert.equal(after.last.type, 'done');
+  assert.doesNotMatch(after.streamed, /replayed/);
+});
+
 test('cards: written, kept, edited, sent as an import file', async () => {
   const r = await api('POST', `/api/sessions/${sessionId}/cards`);
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -371,7 +399,7 @@ test('cards are not capped by a time budget', async () => {
   assert.equal('card_cap' in s, false);
   assert.equal('minutes' in s, false);
   const settings = (await api('GET', '/api/settings')).body;
-  assert.deepEqual(Object.keys(settings).sort(), ['anki_sync', 'anki_url', 'deck_root', 'model']);
+  assert.deepEqual(Object.keys(settings).sort(), ['anki_sync', 'anki_url', 'backend', 'deck_root', 'model']);
 });
 
 test('finishing a session marks the chapter done', async () => {
@@ -432,6 +460,47 @@ test('with a password set, every request needs it', async () => {
   }
 });
 
+// 16-bit PCM: a tone, or silence.
+const pcm = (n, amp) => {
+  const b = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 8) * amp * 32767), i * 2);
+  return new Uint8Array(b);
+};
+const octets = { 'Content-Type': 'application/octet-stream' };
+
+test('speaking an answer: the model loads once, silence is skipped, and the text comes back trimmed', async () => {
+  const idle = await api('GET', '/api/speech');
+  assert.deepEqual(idle.body, { model: 'onnx-community/whisper-small.en', state: 'idle', progress: null, error: null });
+
+  const loading = await api('POST', '/api/speech/load');
+  assert.equal(loading.body.state, 'loading');
+  assert.equal(loading.body.progress, 0.4);
+  const pending = api('POST', '/api/speech', pcm(16000, 0.3), octets); // waits for the model
+  await api('POST', '/api/speech/load');
+  assert.equal(whisper.loads, 1);
+  whisper.release();
+  const spoken = await pending;
+  assert.equal(spoken.status, 200, JSON.stringify(spoken.body));
+  assert.deepEqual(spoken.body, { text: 'Spoken words, 16000 samples.' });
+  assert.equal((await api('GET', '/api/speech')).body.state, 'ready');
+
+  const quiet = await api('POST', '/api/speech', pcm(16000, 0.001), octets);
+  assert.deepEqual(quiet.body, { text: '' });
+  assert.equal(whisper.runs, 1, 'silence never reaches Whisper');
+
+  assert.equal((await api('POST', '/api/speech', new Uint8Array(3), octets)).status, 400);
+  assert.equal((await api('POST', '/api/speech', new Uint8Array(0), octets)).status, 400);
+  const long = await api('POST', '/api/speech', new Uint8Array(600 * 16000 * 2 + 2), octets);
+  assert.equal(long.status, 413);
+  assert.match(long.body.error, /longer than 10 minutes/);
+
+  const lines = logLines.filter((l) => /canonical_log_line http_method=POST http_path=\/api\/speech status=200/.test(l));
+  assert.ok(lines.some((l) => /audio_seconds=1 .*transcript_chars=28/.test(l)), 'speech line');
+  assert.ok(lines.some((l) => /audio_seconds=1 silent=true transcript_chars=0/.test(l)), 'silent line');
+  assert.ok(logLines.some((l) => / info speech_model_ready model=onnx-community\/whisper-small.en/.test(l)), 'model line');
+  for (const l of logLines) assert.doesNotMatch(l, /Spoken words/, `a transcript leaked into: ${l}`);
+});
+
 test('logs: a canonical line per request and per mapping job, with ids and no book text', () => {
   const canon = logLines.filter((l) => l.includes(' canonical_log_line '));
   assert.ok(canon.some((l) => /http_method=POST http_path=\/api\/books status=200 .*chapters=5 words=\d+/.test(l)), 'import line');
@@ -443,4 +512,101 @@ test('logs: a canonical line per request and per mapping job, with ids and no bo
   for (const l of logLines) {
     assert.doesNotMatch(l, /Backpressure|Bounded Buffers|unbounded queue/i, `book text leaked into: ${l}`);
   }
+});
+
+// ---------- other sources: pasted text, a link, a topic ----------
+
+const para = (topic, n) => Array.from({ length: n }, (_, i) => `${topic} sentence ${i} explains how a producer and a consumer share a buffer and what happens when it fills.`).join(' ');
+
+async function ready(id) {
+  return waitFor(async () => {
+    const b = (await api('GET', `/api/books/${id}`)).body;
+    return b.status === 'ready' || b.status === 'error' ? b : null;
+  });
+}
+
+test('pasted text: a short text is one chapter, mapped and planned like a book', async () => {
+  const r = await api('POST', '/api/books/text', { title: '', text: `# Field notes on retries\n\n${para('Retry', 12)}` });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.format, 'text');
+  assert.equal(r.body.title, 'Field notes on retries');
+  assert.equal(r.body.chapters.length, 1);
+  const book = await ready(r.body.id);
+  assert.equal(book.status, 'ready', book.map_error);
+  assert.ok(book.chapters[0].map?.key_ideas?.length);
+  const text = (await api('GET', `/api/chapters/${book.chapters[0].id}/text`)).body.text;
+  assert.match(text, /Retry sentence 11/);
+
+  const tooShort = await api('POST', '/api/books/text', { text: 'Only a few words.' });
+  assert.equal(tooShort.status, 422);
+  assert.match(tooShort.body.error, /longer text/);
+});
+
+test('a link: the article without its menus, split at its headings when long; a PDF link imports the PDF', async () => {
+  const http = await import('node:http');
+  const sections = ['Why buffers fill', 'Choosing a limit', 'Shedding load', 'Telling producers'];
+  const page = `<!doctype html><html><head><title>Queue Field Notes</title></head><body>
+    <nav><a href="/">Home</a> <a href="/about">About this site</a></nav>
+    <article><h1>Queue Field Notes</h1><p>${para('Intro', 3)}</p>
+    ${sections.map((s) => `<h2>${s}</h2>${Array.from({ length: 10 }, () => `<p>${para(s, 5)}</p>`).join('')}`).join('')}
+    </article><footer>Leave a comment below</footer></body></html>`;
+  const site = http.createServer((req, res) => {
+    if (req.url === '/notes') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(page); return; }
+    if (req.url === '/book.pdf') { res.writeHead(200, { 'Content-Type': 'application/pdf' }); res.end(fs.readFileSync(path.join(fx, 'backpressure.pdf'))); return; }
+    res.writeHead(404); res.end('missing');
+  });
+  await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${site.address().port}`;
+  try {
+    const r = await api('POST', '/api/books/link', { url: `${origin}/notes` });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.format, 'web');
+    assert.equal(r.body.title, 'Queue Field Notes');
+    assert.equal(r.body.file_name, `${origin}/notes`);
+    assert.deepEqual(r.body.chapters.map((c) => c.title), sections);
+    const book = await ready(r.body.id);
+    assert.equal(book.status, 'ready', book.map_error);
+    const first = (await api('GET', `/api/chapters/${book.chapters[0].id}/text`)).body.text;
+    assert.match(first, /Intro sentence 0/);
+    assert.doesNotMatch(first, /About this site|Leave a comment/);
+
+    const pdf = await api('POST', '/api/books/link', { url: `${origin}/book.pdf` });
+    assert.equal(pdf.status, 200, JSON.stringify(pdf.body));
+    assert.equal(pdf.body.format, 'pdf');
+    await ready(pdf.body.id);
+
+    const gone = await api('POST', '/api/books/link', { url: `${origin}/nothing` });
+    assert.equal(gone.status, 422);
+    assert.match(gone.body.error, /answered 404/);
+    const notALink = await api('POST', '/api/books/link', { url: 'ftp://example.com/x' });
+    assert.equal(notALink.status, 422);
+  } finally {
+    site.close();
+  }
+  for (const l of logLines) assert.doesNotMatch(l, /Queue Field Notes|Why buffers fill/, `article text leaked into: ${l}`);
+});
+
+test('a topic: an outline instead of text, and sessions taught from it', async () => {
+  const r = await api('POST', '/api/books/topic', { topic: 'Consistent hashing', goal: 'Pass a system design interview' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.format, 'topic');
+  const book = await ready(r.body.id);
+  assert.equal(book.status, 'ready', book.map_error);
+  assert.deepEqual(book.chapters.map((c) => [c.title, c.triage]), [['What Consistent hashing is', 'skim'], ['Using Consistent hashing', 'core']]);
+  assert.equal(book.overview.capstone, 'Use Consistent hashing on a real problem.');
+  assert.equal(book.goal, 'Pass a system design interview');
+
+  const outline = (await api('GET', `/api/chapters/${book.chapters[1].id}/text`)).body.text;
+  assert.match(outline, /Second idea\./);
+  assert.equal((await api('GET', `/api/books/${book.id}/source`)).status, 404);
+
+  const s = (await api('POST', '/api/sessions', { chapterId: book.chapters[1].id })).body;
+  assert.equal(s.kind, 'core');
+  assert.equal(s.checklist.length, 2);
+  const first = await turn(s.id);
+  assert.match(first.streamed, /\(no chapter\)/);
+  await api('POST', `/api/sessions/${s.id}/close`, { markDone: false });
+
+  const blank = await api('POST', '/api/books/topic', { topic: '   ' });
+  assert.equal(blank.status, 422);
 });

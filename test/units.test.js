@@ -324,20 +324,40 @@ test('phase markers: the last valid one wins', () => {
   assert.equal(lastPhase('<!--phase:nonsense-->'), null);
 });
 
-test('lesson prompts carry the method: recall, tell-show-do-review, revision, role-play, reflection', () => {
+test('lesson prompts carry the method: interleaving, tell-show-do-review, revision, role-play, reflection, fair judging', () => {
   const base = { book: { title: 'B', goal: '' }, overview: { capstone: 'Redesign the intake queue.' }, chapters: [], chapter: { seq: 4, title: 'Bounded buffers' }, chapterText: 'text' };
   const earlier = [{ title: 'Queues as contracts', map: { key_ideas: [{ idea: 'A queue is a contract' }] } }, { title: 'Why systems overflow', map: { key_ideas: [{ idea: 'Name the full policy' }] } }];
   const core = tutorSystem({ ...base, kind: 'core', earlier });
-  assert.match(core, /one recall question on each from "Queues as contracts".*and "Why systems overflow"/s);
+  assert.match(core, /Earlier chapters the learner has finished: "Queues as contracts".*and "Why systems overflow".*Do not open the session with questions on them/s);
+  assert.doesNotMatch(core, /recall question/);
+  assert.match(core, /the chapter's advice is one view, not the answer key/);
+  assert.match(core, /When you cannot tell what the learner meant, ask before calling it wrong/);
   assert.match(core, /tell, show, do, review/);
-  assert.match(core, /revise at least once/);
+  assert.match(core, /have them revise until it holds/);
+  assert.match(core, /session plan above is not a script, and the learner steers/);
+  assert.match(core, /the teach-back and the exercise happen in every session/);
+  assert.match(core, /pretest: open the session with one short problem/);
   assert.match(core, /role-play/);
   assert.match(core, /5\. reflect/);
   assert.match(core, /NAME is one of: pretest, ideas, explain, exercise, reflect/);
   assert.match(core, /<!--insight:/);
   assert.doesNotMatch(core, /minutes/);
-  assert.match(tutorSystem({ ...base, kind: 'core', earlier: [] }), /no earlier chapter to recall/);
-  assert.match(tutorSystem({ ...base, kind: 'skim', earlier }), /2\. reflect/);
+  // The learner has not read the chapter, so the tutor teaches the idea and
+  // never points at the book's structure; page markers are the only citation.
+  for (const kind of ['core', 'skim', 'capstone']) {
+    const text = tutorSystem({ ...base, kind, earlier, chapter: kind === 'capstone' ? null : base.chapter });
+    assert.match(text, /never refer to it, or to other chapters, as something they know/, kind);
+    assert.match(text, /Never ask the learner to recall or guess what the chapter says or lists/, kind);
+    assert.doesNotMatch(text, /section heading/, kind);
+  }
+  assert.match(core, /Name the idea, not the chapter\./);
+  assert.doesNotMatch(core, /where the chapter covers it/);
+  assert.doesNotMatch(tutorSystem({ ...base, kind: 'core', earlier: [] }), /Earlier chapters the learner has finished/);
+  const skim = tutorSystem({ ...base, kind: 'skim', earlier });
+  assert.match(skim, /2\. reflect/);
+  assert.match(skim, /Earlier chapters the learner has finished/);
+  assert.match(skim, /not the answer key/);
+  assert.match(skim, /ideas: open the session with one short problem/);
   const cap = tutorSystem({ ...base, kind: 'capstone', chapter: null, earlier: [] });
   assert.match(cap, /stretch problem/);
   assert.match(cap, /Redesign the intake queue\./);
@@ -373,4 +393,62 @@ test('the tutor is told what the code editor can run', async () => {
     assert.match(text, /runs Python \(standard library only\), JavaScript and SQL \(SQLite\) in their browser/, kind);
     assert.match(text, /a block marked output is what their code printed/, kind);
   }
+});
+
+test('planning blocks are stripped from replies, closed or not', async () => {
+  const { stripPlanning, replayPrompt, sessionTranscript } = await import('../server/prompts.js');
+  assert.equal(stripPlanning('<thinking_mode>Plan.</thinking_mode>\nHello.'), 'Hello.');
+  assert.equal(stripPlanning('thinking_mode> Start with a pretest. </thinking_mode>\nHello.'), 'Hello.');
+  assert.equal(stripPlanning('<thinking>a\nb</thinking>Hi <reasoning>x</reasoning>there'), 'Hi there');
+  assert.equal(stripPlanning('<thinking_mode>never closed\nHello.'), 'never closed\nHello.');
+  assert.equal(stripPlanning('The analysis showed k > 1.'), 'The analysis showed k > 1.');
+  const msgs = [{ role: 'tutor', content: '<thinking_mode>p</thinking_mode>Q1?' }, { role: 'user', content: 'A1' }];
+  assert.doesNotMatch(replayPrompt(msgs, 'next'), /thinking_mode/);
+  assert.doesNotMatch(sessionTranscript(msgs), /thinking_mode/);
+});
+
+test('speech: PCM decoding, the silence gate, and cleaned transcripts', async () => {
+  const { pcmToFloat, isSilent, cleanTranscript } = await import('../server/speech.js');
+  const b = Buffer.alloc(6);
+  b.writeInt16LE(-32768, 0); b.writeInt16LE(16384, 2); b.writeInt16LE(0, 4);
+  assert.deepEqual([...pcmToFloat(b)], [-1, 0.5, 0]);
+  assert.throws(() => pcmToFloat(Buffer.alloc(3)), /not 16-bit PCM/);
+  assert.throws(() => pcmToFloat(undefined), /No recording/);
+
+  const quiet = new Float32Array(16000).map(() => (Math.random() * 2 - 1) * 0.005);
+  assert.equal(isSilent(quiet), true);
+  quiet.fill(0.2, 8000, 8480); // one 30 ms stretch of sound
+  assert.equal(isSilent(quiet), false);
+
+  assert.equal(cleanTranscript(' Back pressure  pushes\nthe slowdown upstream. '), 'Back pressure pushes the slowdown upstream.');
+  assert.equal(cleanTranscript(' [BLANK_AUDIO]'), '');
+  assert.equal(cleanTranscript('(upbeat music) [MUSIC]'), '');
+  assert.equal(cleanTranscript('Use a ring buffer [a fixed array].'), 'Use a ring buffer [a fixed array].');
+});
+
+test('speech: a model that fails to load is tried again, and runs go one at a time', async () => {
+  const { createSpeech } = await import('../server/speech.js');
+  let attempts = 0;
+  let active = 0;
+  let most = 0;
+  const load = async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error('fetch failed');
+    return async () => {
+      active += 1; most = Math.max(most, active);
+      await new Promise((r) => setTimeout(r, 20));
+      active -= 1;
+      return ' Words.';
+    };
+  };
+  const speech = createSpeech({ model: 'm', cacheDir: fx, load });
+  const loud = Buffer.alloc(3200);
+  for (let i = 0; i < 1600; i++) loud.writeInt16LE(i % 2 ? 9000 : -9000, i * 2);
+  await assert.rejects(speech.transcribe(loud), (err) => err.status === 503 && /speech model m could not be loaded: fetch failed/.test(err.message));
+  assert.equal(speech.status().state, 'error');
+  const both = await Promise.all([speech.transcribe(loud), speech.transcribe(loud)]);
+  assert.deepEqual(both.map((r) => r.text), ['Words.', 'Words.']);
+  assert.equal(attempts, 2);
+  assert.equal(most, 1);
+  assert.deepEqual(speech.status(), { model: 'm', state: 'ready', progress: null, error: null });
 });

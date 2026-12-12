@@ -6,8 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { getSettings, HttpError, tx } from './db.js';
-import { readChapterText } from './ingest/index.js';
-import { tutorSystem, START_PROMPT, replayPrompt, CARDS_SYSTEM, cardsPrompt, CARDS_SCHEMA, checklistFor } from './prompts.js';
+import { tutorSystem, START_PROMPT, replayPrompt, stripPlanning, CARDS_SYSTEM, cardsPrompt, CARDS_SCHEMA, checklistFor } from './prompts.js';
 import { checkCards } from './cardcheck.js';
 import { ClaudeError } from './claude.js';
 import { log } from './log.js';
@@ -64,7 +63,7 @@ export function createSessions({ db, dataDir, runClaude, library, cwd }) {
     return { book, chapters, chapter, overview };
   }
 
-  // Chapters to mix into recall and cards: the one finished most recently, and
+  // Chapters to mix into the session: the one finished most recently, and
   // the one finished longest ago, so earlier material keeps coming back.
   function earlierChapters(chapters, chapter) {
     const done = chapters
@@ -84,7 +83,7 @@ export function createSessions({ db, dataDir, runClaude, library, cwd }) {
       overview,
       chapters,
       chapter,
-      chapterText: chapter ? readChapterText(dataDir, book.id, chapter.seq) : '',
+      chapterText: chapter ? library.sourceText(book, chapter) : '',
       earlier: session.kind === 'capstone' ? [] : earlierChapters(chapters, chapter),
       checklist: parseChecklist(session),
     });
@@ -125,7 +124,7 @@ export function createSessions({ db, dataDir, runClaude, library, cwd }) {
     const covered = coveredItems(msgs);
     return {
       ...s,
-      book: { id: book.id, title: book.title, format: book.format },
+      book: { id: book.id, title: book.title, format: book.format, url: book.format === 'web' ? book.file_name : null },
       chapter: chapter ? { id: chapter.id, seq: chapter.seq, title: chapter.title, triage: chapter.triage, page_start: chapter.page_start, page_end: chapter.page_end } : null,
       messages: msgs,
       // Sessions started before checklists existed have none.
@@ -151,12 +150,18 @@ export function createSessions({ db, dataDir, runClaude, library, cwd }) {
 
     busy.add(id);
     try {
-      if (!fs.existsSync(systemFile(id))) writeSystem(s);
+      // Written fresh every turn, so a change to the tutor prompt reaches open
+      // sessions on their next message.
+      writeSystem(s);
       if (userText) db.prepare("INSERT INTO messages (session_id, role, content) VALUES (?, 'user', ?)").run(id, userText);
       const prompt = retrying ? last.content : userText || START_PROMPT;
       const settings = getSettings(db);
       const started = prior.some((m) => m.role === 'tutor');
-      const base = { purpose: 'tutor_turn', systemFile: systemFile(id), model: settings.model || undefined, cwd, onText, signal };
+      // The conversation before this message, for backends that keep none of
+      // their own. It opens with the request that started the session.
+      const history = (retrying ? prior.slice(0, -1) : prior).map((m) => ({ role: m.role === 'tutor' ? 'assistant' : 'user', content: m.content }));
+      if (history[0]?.role === 'assistant') history.unshift({ role: 'user', content: START_PROMPT });
+      const base = { purpose: 'tutor_turn', systemFile: systemFile(id), model: settings.model || undefined, cwd, onText, signal, history };
 
       let result;
       try {
@@ -164,18 +169,21 @@ export function createSessions({ db, dataDir, runClaude, library, cwd }) {
           ? await runClaude({ ...base, prompt, resume: s.cli_session })
           : await runClaude({ ...base, prompt, sessionId: s.cli_session });
       } catch (err) {
-        // The Claude Code conversation is gone or was never created: start a
-        // fresh one and hand it the transcript so far.
-        const recoverable = err instanceof ClaudeError && (err.code === 'no_session' || (!started && /already in use/i.test(err.detail)));
+        // The Claude Code conversation is gone, was never created, or was
+        // flagged by a safety filter: start a fresh one and hand it the
+        // transcript so far, cleaned of anything that should not go back.
+        const recoverable = err instanceof ClaudeError
+          && (err.code === 'no_session' || err.code === 'flagged' || (!started && /already in use/i.test(err.detail)));
         if (!recoverable) throw err;
         const fresh = randomUUID();
         log('info', 'tutor_conversation_rebuilt', { session: id, reason: err.code, messages: prior.length });
         db.prepare('UPDATE sessions SET cli_session = ? WHERE id = ?').run(fresh, id);
-        const replay = started ? replayPrompt(prior, prompt) : prompt;
+        // On a retry the last learner message is already in `prior`; send it once, as the new message.
+        const replay = started ? replayPrompt(retrying ? prior.slice(0, -1) : prior, prompt) : prompt;
         result = await runClaude({ ...base, prompt: replay, sessionId: fresh });
       }
 
-      const reply = result.text.trim();
+      const reply = stripPlanning(result.text);
       const phase = lastPhase(reply);
       tx(db, () => {
         db.prepare("INSERT INTO messages (session_id, role, content) VALUES (?, 'tutor', ?)").run(id, reply);
@@ -198,7 +206,7 @@ export function createSessions({ db, dataDir, runClaude, library, cwd }) {
     const settings = getSettings(db);
     const { book, chapter, chapters } = context(s);
     const chapterText = chapter
-      ? readChapterText(dataDir, book.id, chapter.seq)
+      ? library.sourceText(book, chapter)
       : chapters.filter((c) => c.map).map((c) => `${c.seq}. ${c.title}: ${c.map.summary}`).join('\n');
 
     const here = db.prepare('SELECT * FROM cards WHERE session_id = ? ORDER BY id').all(id);

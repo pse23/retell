@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Local Node app, chosen by the user. One SQLite file on disk holds all state; the server runs at localhost and is opened in a desktop browser. The model behind the chat is Claude, reached through the Claude Code CLI in headless mode (`claude -p`) on the user's existing Claude login, with no API keys.
+Local Node app, chosen by the user. One SQLite file on disk holds all state; the server runs at localhost and is opened in a desktop browser. The model behind the chat is Claude by default, reached through the Claude Code CLI in headless mode (`claude -p`) on the user's existing Claude login, with no API keys. An OpenAI-compatible server or a command-line agent such as omp can stand in for it (user decision).
 
 ## Users
 
@@ -26,7 +26,7 @@ A tutor that works from the book's own text, chapter by chapter, and turns each 
 
 ## Operating Context
 
-- Books arrive as EPUB and PDF files the user already owns.
+- Books arrive as EPUB and PDF files the user already owns. A course can also start from an article's link, pasted text, or a topic with no text behind it (user decision).
 - Anki is the review tool. Cards leave this app for Anki; spaced repetition is Anki's job, not this app's.
 - Windows with WSL2; the server runs in WSL and the browser runs on Windows.
 - Study happens at a desk in focused blocks.
@@ -38,7 +38,7 @@ A tutor that works from the book's own text, chapter by chapter, and turns each 
 - Time is not a product constraint. No weekly budgets, card caps or finish-date projections in code (user decision).
 - Chat sessions with a tutor grounded in the chapter text: retrieval before explanation, explain-back, applied exercises.
 - Cards proposed from each session, reviewed by the user, exported to Anki.
-- No API keys. Book text is sent to Claude only through the user's own Claude Code login, during sessions and mapping.
+- No API keys by default. Book text is sent to Claude only through the user's own Claude Code login, during sessions and mapping, unless the user sets up another backend, which then receives it.
 - Single user, single machine. No accounts, no sync.
 - Undecided: phone access, an in-app book viewer beyond cited passages.
 
@@ -56,6 +56,6 @@ No real books or study history are in the repository. Development and tests use 
 1. Retrieval over re-reading. The user answers before being told, and explains before being corrected.
 2. Doing is the test of understanding. Every core chapter ends with a problem in the book's own domain.
 3. Triage by the goal. Chapters get a full session, a short one, or none according to what the user wants from the book, and the plan says plainly what is skipped.
-4. Grounded in the text. The tutor cites the chapter it works from and admits when the book does not cover something.
+4. Grounded in the text. The tutor cites the chapter it works from and admits when the book does not cover something. A topic has no text, so its tutor teaches from its own knowledge and says where practitioners disagree.
 5. Cards are a by-product. The user edits and approves cards but never has to write one from scratch.
 6. Lessons follow the workplace guidance in *Make It Stick* chapter 8: problems before answers, tell-show-do-review against a standard, test-feedback-correction loops, interleaving with earlier material, learning by teaching, role-play for conversations, and reflection at the end.

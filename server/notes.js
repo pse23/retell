@@ -4,7 +4,6 @@
 // does not move, and no cards come from it.
 
 import { HttpError, getSettings } from './db.js';
-import { readChapterText } from './ingest/index.js';
 import { ASIDE_SYSTEM, ASIDE_DEFAULT_QUESTION, asidePrompt } from './prompts.js';
 
 const SOURCES = ['session', 'chapter'];
@@ -89,7 +88,7 @@ export function createNotes({ db, dataDir, runClaude, library, cwd }) {
       prompt: asidePrompt({
         book,
         chapter,
-        chapterText: chapter ? readChapterText(dataDir, book.id, chapter.seq) : '',
+        chapterText: chapter ? library.sourceText(book, chapter) : '',
         overview,
         messages,
         source: body.source,

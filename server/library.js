@@ -1,13 +1,12 @@
 // Books, chapter maps, triage plans, and the background jobs that build them.
 
 import fs from 'node:fs';
-import path from 'node:path';
 import { getSettings, tx, HttpError } from './db.js';
-import { readChapterText, bookDir } from './ingest/index.js';
+import { readChapterText, bookDir, sourceFile } from './ingest/index.js';
 import { pool } from './claude.js';
 import { log, withContext, annotate, emitCanonical, clip, seconds } from './log.js';
 import { performance } from 'node:perf_hooks';
-import { MAP_SYSTEM, MAP_SCHEMA, mapPrompt, PLAN_SYSTEM, PLAN_SCHEMA, planPrompt } from './prompts.js';
+import { MAP_SYSTEM, MAP_SCHEMA, mapPrompt, PLAN_SYSTEM, PLAN_SCHEMA, planPrompt, OUTLINE_SYSTEM, OUTLINE_SCHEMA, outlinePrompt, outlineText } from './prompts.js';
 
 const parse = (s) => {
   if (!s) return null;
@@ -99,16 +98,22 @@ export function createLibrary({ db, dataDir, runClaude, cwd }) {
     return { ...db.prepare('SELECT * FROM chapters WHERE id = ?').get(id), map: parse(ch.map) };
   }
 
+  // What a chapter is taught from: its text, or for a part of a topic course,
+  // its outline.
+  function sourceText(book, chapter) {
+    return book.format === 'topic' ? outlineText(chapter) : readChapterText(dataDir, book.id, chapter.seq);
+  }
+
   function chapterText(id) {
     const ch = db.prepare('SELECT * FROM chapters WHERE id = ?').get(id);
     if (!ch) throw new HttpError(404, 'That chapter does not exist.');
-    return { chapter: ch, text: readChapterText(dataDir, ch.book_id, ch.seq) };
+    return { chapter: ch, text: sourceText(requireBook(ch.book_id), ch) };
   }
 
   function sourcePath(id) {
     const book = requireBook(id);
-    const file = path.join(bookDir(dataDir, id), `source.${book.format}`);
-    if (!fs.existsSync(file)) throw new HttpError(404, 'The original file for this book is missing.');
+    const file = sourceFile(dataDir, id, book.format);
+    if (!file || !fs.existsSync(file)) throw new HttpError(404, 'This book has no original file.');
     return { file, format: book.format, name: book.file_name };
   }
 
@@ -127,6 +132,12 @@ export function createLibrary({ db, dataDir, runClaude, cwd }) {
       let outcome = 'ok';
       try {
         const settings = getSettings(db);
+        if (book.format === 'topic' && !chapterRows(book.id).length) {
+          job.stage = 'outlining';
+          const start = performance.now();
+          await outlineTopic(book.id);
+          log('info', 'topic_outlined', { book: book.id, parts: chapterRows(book.id).length, duration: seconds(start) });
+        }
         const todo = chapterRows(book.id).filter((c) => !c.map);
         job.total = todo.length;
         annotate({ chapters: chapterRows(book.id).length, to_map: todo.length });
@@ -198,6 +209,34 @@ export function createLibrary({ db, dataDir, runClaude, cwd }) {
     });
   }
 
+  // A topic's parts, each stored with the map a book chapter would get, and
+  // the plan, from one call.
+  async function outlineTopic(id) {
+    const book = requireBook(id);
+    const r = await runClaude({
+      purpose: 'outline_topic',
+      system: OUTLINE_SYSTEM,
+      prompt: outlinePrompt({ book }),
+      schema: OUTLINE_SCHEMA,
+      model: getSettings(db).model || undefined,
+      persist: false,
+      cwd,
+    });
+    const plan = r.structured;
+    const parts = (plan?.chapters ?? []).filter((c) => String(c?.title ?? '').trim());
+    if (!parts.length) throw new Error('The outline came back empty.');
+    tx(db, () => {
+      const ins = db.prepare('INSERT INTO chapters (book_id, seq, title, words, map, triage, triage_reason) VALUES (?, ?, ?, 0, ?, ?, ?)');
+      parts.forEach((c, i) => ins.run(
+        id, i + 1, String(c.title).trim().slice(0, 300),
+        JSON.stringify({ summary: c.summary ?? '', key_ideas: c.key_ideas ?? [], skills: c.skills ?? [], exercises_in_text: 0, kind: 'concepts', difficulty: c.difficulty ?? 2 }),
+        c.triage === 'skim' ? 'skim' : 'core', c.reason ?? null,
+      ));
+      db.prepare('UPDATE books SET overview = ? WHERE id = ?').run(
+        JSON.stringify({ big_picture: plan.big_picture, outcomes: plan.outcomes, capstone: plan.capstone }), id);
+    });
+  }
+
   function replan(id) {
     requireBook(id);
     return startMapping(id, { replan: true });
@@ -209,7 +248,7 @@ export function createLibrary({ db, dataDir, runClaude, cwd }) {
   }
 
   return {
-    listBooks, getBook, updateBook, deleteBook, updateChapter, chapterText, sourcePath,
+    listBooks, getBook, updateBook, deleteBook, updateChapter, chapterText, sourceText, sourcePath,
     startMapping, replan, resumeInterrupted, chapterRows, requireBook, capstoneDone,
   };
 }

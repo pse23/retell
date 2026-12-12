@@ -3,14 +3,17 @@ import path from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import { openDb, getSettings, putSettings, HttpError, tx } from './db.js';
-import { importBook, IngestError, reextractBook, EXTRACT_VERSION, bookFigures, imageDir } from './ingest/index.js';
+import { importBook, importDocument, createTopic, fetchLink, parseText, IngestError, reextractBook, EXTRACT_VERSION, bookFigures, imageDir } from './ingest/index.js';
 import { createLibrary } from './library.js';
 import { createSessions } from './sessions.js';
 import { createNotes } from './notes.js';
 import { runClaude as realRunClaude, cliVersion, ClaudeError } from './claude.js';
+import { runOpenAI } from './backends/openai.js';
+import { runCommand } from './backends/command.js';
 import { ankiText, pushToAnki, ankiConnect, existingNotes, AnkiError } from './anki.js';
 import { createSyncer } from './ankisync.js';
-import { ROOT } from './config.js';
+import { createSpeech, MAX_BYTES as MAX_AUDIO } from './speech.js';
+import { ROOT, OPENAI_BASE_URL, OPENAI_API_KEY, MODEL_COMMAND } from './config.js';
 import { log, annotate, track, withContext, emitCanonical, clip, seconds } from './log.js';
 import { performance } from 'node:perf_hooks';
 
@@ -62,19 +65,33 @@ function requirePassword(password) {
   };
 }
 
-export function createApp({ dataDir, runClaude = realRunClaude, claudeBin, password = '' } = {}) {
+export function createApp({
+  dataDir, runClaude = realRunClaude, claudeBin, password = '', whisperModel, loadWhisper,
+  openai = { baseUrl: OPENAI_BASE_URL, apiKey: OPENAI_API_KEY }, command = MODEL_COMMAND,
+} = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
   const cwd = path.join(dataDir, 'claude');
   fs.mkdirSync(cwd, { recursive: true });
   const db = openDb(path.join(dataDir, 'retell.db'));
   const status = { apiKeySource: null, lastError: null };
 
-  // Every Claude call goes through here: it is timed and counted on the
+  // The backend chosen in Settings, looked up on every call so a change applies
+  // at once. Claude Code keeps each tutor conversation itself; the others are
+  // sent the history with every turn.
+  const backends = {
+    'claude-code': runClaude,
+    openai: (opts) => runOpenAI({ ...opts, baseUrl: openai.baseUrl, apiKey: openai.apiKey }),
+    command: (opts) => runCommand({ ...opts, command }),
+  };
+  const available = () => ({ 'claude-code': true, openai: !!openai.baseUrl, command: !!command });
+  const runModel = (opts) => (backends[getSettings(db).backend] ?? runClaude)(opts);
+
+  // Every model call goes through here: it is timed and counted on the
   // canonical line, and the last auth source and error feed the settings page.
   const claude = async ({ purpose = 'claude', ...opts }) => {
     const start = performance.now();
     try {
-      const r = await track('claude', () => runClaude(opts));
+      const r = await track('claude', () => runModel(opts));
       if (r.apiKeySource && r.apiKeySource !== status.apiKeySource) {
         log('info', 'claude_auth', { source: r.apiKeySource === 'none' ? 'claude_login' : r.apiKeySource });
       }
@@ -95,6 +112,7 @@ export function createApp({ dataDir, runClaude = realRunClaude, claudeBin, passw
   const library = createLibrary({ db, dataDir, runClaude: claude, cwd });
   const sessions = createSessions({ db, dataDir, runClaude: claude, library, cwd });
   const notes = createNotes({ db, dataDir, runClaude: claude, library, cwd });
+  const speech = createSpeech({ model: whisperModel, cacheDir: path.join(dataDir, 'models'), load: loadWhisper });
 
   // Books whose chapter texts came from an older parser are rebuilt from their
   // stored source in the background (see EXTRACT_VERSION). The log line carries
@@ -156,6 +174,10 @@ export function createApp({ dataDir, runClaude = realRunClaude, claudeBin, passw
 
   // ----- status and settings -----
   app.get('/api/status', wrap(async () => ({
+    backend: getSettings(db).backend,
+    available: available(),
+    openaiBaseUrl: openai.baseUrl || null,
+    command: command || null,
     cli: await cliVersion(claudeBin),
     apiKeySource: status.apiKeySource,
     lastError: status.lastError,
@@ -168,7 +190,11 @@ export function createApp({ dataDir, runClaude = realRunClaude, claudeBin, passw
   }));
 
   app.get('/api/settings', wrap(() => getSettings(db)));
-  app.put('/api/settings', wrap((req) => putSettings(db, req.body ?? {})));
+  app.put('/api/settings', wrap((req) => {
+    const b = req.body?.backend;
+    if (b !== undefined && !available()[b]) throw new HttpError(400, 'That backend is not set up. See the README for the variables it needs.');
+    return putSettings(db, req.body ?? {});
+  }));
 
   // ----- books -----
   app.get('/api/books', wrap(() => library.listBooks()));
@@ -183,6 +209,36 @@ export function createApp({ dataDir, runClaude = realRunClaude, claudeBin, passw
     return library.getBook(id);
   }));
 
+  // A link: a web page becomes an article; a link straight to an EPUB or PDF
+  // is imported as that file.
+  app.post('/api/books/link', wrap(async (req) => {
+    const got = await fetchLink(req.body?.url);
+    const id = got.kind === 'file'
+      ? await importBook(db, dataDir, { fileName: got.fileName, buffer: got.buffer })
+      : importDocument(db, dataDir, { format: 'web', title: got.title, author: got.author, url: got.url, markdown: got.markdown });
+    const imported = library.getBook(id);
+    annotate({ book: id, format: imported.format, chapters: imported.chapters.length, words: imported.chapters.reduce((n, c) => n + c.words, 0) });
+    library.startMapping(id);
+    return library.getBook(id);
+  }));
+
+  app.post('/api/books/text', wrap((req) => {
+    const parsed = parseText(req.body?.text, req.body?.title);
+    const id = importDocument(db, dataDir, { format: 'text', ...parsed });
+    const imported = library.getBook(id);
+    annotate({ book: id, format: 'text', chapters: imported.chapters.length, words: imported.chapters.reduce((n, c) => n + c.words, 0) });
+    library.startMapping(id);
+    return library.getBook(id);
+  }));
+
+  // A topic has no text: the mapping job writes its outline first.
+  app.post('/api/books/topic', wrap((req) => {
+    const id = createTopic(db, { topic: req.body?.topic, goal: req.body?.goal });
+    annotate({ book: id, format: 'topic' });
+    library.startMapping(id);
+    return library.getBook(id);
+  }));
+
   app.get('/api/books/:id', wrap((req) => library.getBook(Number(req.params.id))));
   app.patch('/api/books/:id', wrap((req) => library.updateBook(Number(req.params.id), req.body ?? {})));
   app.delete('/api/books/:id', wrap((req) => { library.deleteBook(Number(req.params.id)); return { ok: true }; }));
@@ -190,7 +246,7 @@ export function createApp({ dataDir, runClaude = realRunClaude, claudeBin, passw
   app.post('/api/books/:id/plan', wrap((req) => { library.replan(Number(req.params.id)); return library.getBook(Number(req.params.id)); }));
   app.get('/api/books/:id/source', wrap((req, res) => {
     const { file, format } = library.sourcePath(Number(req.params.id));
-    res.type(format === 'pdf' ? 'application/pdf' : 'application/epub+zip');
+    res.type(format === 'pdf' ? 'application/pdf' : format === 'epub' ? 'application/epub+zip' : 'text/markdown; charset=utf-8');
     res.setHeader('Content-Disposition', 'inline');
     res.sendFile(file);
   }));
@@ -295,6 +351,17 @@ export function createApp({ dataDir, runClaude = realRunClaude, claudeBin, passw
     }
     res.end();
   });
+
+  // ----- speaking an answer -----
+  // The model loads when the microphone starts, so it is ready, or close to
+  // it, by the time you stop talking. The transcript is never logged.
+  app.get('/api/speech', wrap(() => speech.status()));
+  app.post('/api/speech/load', wrap(() => { speech.warm().catch(() => {}); return speech.status(); }));
+  app.post('/api/speech', express.raw({ type: 'application/octet-stream', limit: MAX_AUDIO }), wrap(async (req) => {
+    const r = await speech.transcribe(req.body);
+    annotate({ audio_seconds: Math.round(r.seconds * 10) / 10, silent: r.silent || undefined, transcript_chars: r.text.length });
+    return { text: r.text };
+  }));
 
   // ----- cards -----
   const cardRows = (where, params) => db.prepare(`
@@ -481,7 +548,8 @@ export function createApp({ dataDir, runClaude = realRunClaude, claudeBin, passw
             : 500;
     annotate({ error_code: err.code ?? undefined, error: clip(err.type === 'entity.too.large' ? 'upload too large' : err.message) });
     if (status === 500) log('error', 'unhandled_error', { http_path: req.path, stack: clip(err.stack, 800) });
-    const message = err.type === 'entity.too.large' ? 'That file is too large to import (limit 300 MB).' : err.message;
+    const tooLarge = req.path === '/api/speech' ? 'That recording is longer than 10 minutes.' : 'That file is too large to import (limit 300 MB).';
+    const message = err.type === 'entity.too.large' ? tooLarge : err.message;
     if (res.headersSent) return res.end();
     res.status(status).json({ error: message, code: err.code ?? null });
   });

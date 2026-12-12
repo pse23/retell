@@ -48,6 +48,9 @@ function classify(text) {
   if (/no conversation found|session .* not found/i.test(t)) {
     return new ClaudeError('The Claude Code session for this conversation is gone.', 'no_session', t);
   }
+  if (/safeguards flagged|acceptable use policy|legal\/aup/i.test(t)) {
+    return new ClaudeError('A Claude safety filter declined to continue this conversation.', 'flagged', t);
+  }
   if (/usage limit|rate limit|limit reached|resets at|overloaded/i.test(t)) {
     return new ClaudeError(`Claude is unavailable right now: ${t.trim().slice(0, 300)}`, 'limit', t);
   }
