@@ -7,6 +7,7 @@ import { importBook, importDocument, createTopic, fetchLink, parseText, IngestEr
 import { createLibrary } from './library.js';
 import { createSessions } from './sessions.js';
 import { createNotes } from './notes.js';
+import { createPrefixes } from './prefixes.js';
 import { runClaude as realRunClaude, cliVersion, ClaudeError } from './claude.js';
 import { runOpenAI } from './backends/openai.js';
 import { runCommand } from './backends/command.js';
@@ -112,6 +113,7 @@ export function createApp({
   const library = createLibrary({ db, dataDir, runClaude: claude, cwd });
   const sessions = createSessions({ db, dataDir, runClaude: claude, library, cwd });
   const notes = createNotes({ db, dataDir, runClaude: claude, library, cwd });
+  const prefixes = createPrefixes({ db, runClaude: claude, library, cwd });
   const speech = createSpeech({ model: whisperModel, cacheDir: path.join(dataDir, 'models'), load: loadWhisper });
 
   // Books whose chapter texts came from an older parser are rebuilt from their
@@ -406,6 +408,14 @@ export function createApp({
     db.prepare(`UPDATE cards SET front = ?, back = ?, kind = ?, status = ?${changed ? ', exported_at = NULL' : ''} WHERE id = ?`)
       .run(front, back, kind, st, id);
     return cardRows('cards.id = ?', [id])[0];
+  }));
+
+  // Cards written before the topic prefix rule: GET counts them, POST adds the prefixes.
+  app.get('/api/cards/prefix', wrap(() => prefixes.pending()));
+  app.post('/api/cards/prefix', wrap(async () => {
+    const r = await prefixes.apply();
+    annotate({ cards_prefixed: r.prefixed, prefix_chapters: r.chapters, prefixes_named: r.named, prefix_giveaway: r.giveaway, prefix_failed: r.failed_chapters });
+    return r;
   }));
 
   app.post('/api/cards/keep-all', wrap((req) => {

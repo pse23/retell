@@ -80,6 +80,10 @@ function main() {
           { front: 'Queues: Is an unbounded queue a latency problem?', back: 'Yes.' },
         ],
       };
+    } else if (props.prefix) {
+      // Names the field after the chapter, with a trailing colon to clean off.
+      const title = (stdin.match(/^Chapter \d+: (?:Chapter \d+\. )?(.*)$/m) || [])[1] || 'Whole book';
+      structured = { prefix: `${title}:` };
     } else {
       structured = {};
     }

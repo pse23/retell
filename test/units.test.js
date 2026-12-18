@@ -363,6 +363,37 @@ test('lesson prompts carry the method: interleaving, tell-show-do-review, revisi
   assert.match(cap, /Redesign the intake queue\./);
 });
 
+test('a book sets how strictly the tutor judges and whether it coaches delivery', () => {
+  const sys = (book) => tutorSystem({ kind: 'core', book: { title: 'B', ...book }, chapters: [], chapter: { seq: 1, title: 'C' }, chapterText: 'text', earlier: [] });
+  const supportive = sys({});
+  assert.match(supportive, /Read for meaning, not wording/);
+  assert.doesNotMatch(supportive, /strict standard|interviewer would|explaining things clearly out loud/);
+  assert.equal(sys({ strictness: 'nonsense' }), supportive);
+
+  const exacting = sys({ strictness: 'exacting' });
+  assert.match(exacting, /Credit an answer only when it is correct, complete and precise/);
+  assert.match(exacting, /Give a hint after the second failed attempt/);
+  assert.doesNotMatch(exacting, /Read for meaning, not wording|interviewer would/);
+
+  const interviewer = sys({ strictness: 'interviewer' });
+  assert.match(interviewer, /Credit an answer only when it is correct, complete and precise/);
+  assert.match(interviewer, /run it the way an interviewer would/);
+  assert.match(interviewer, /step out of the role for a short debrief/);
+
+  for (const book of [{ coach_delivery: 1 }, { strictness: 'exacting', coach_delivery: 1 }]) {
+    const coached = sys(book);
+    assert.match(coached, /whether the first sentence gave the answer/);
+    assert.match(coached, /about 75 words as 30 seconds/);
+    assert.match(coached, /say nothing about fillers/);
+  }
+  assert.doesNotMatch(sys({ coach_delivery: 0 }), /explaining things clearly out loud/);
+  for (const kind of ['skim', 'capstone']) {
+    const text = tutorSystem({ kind, book: { title: 'B', strictness: 'interviewer', coach_delivery: 1 }, chapters: [], chapter: kind === 'capstone' ? null : { seq: 1, title: 'C' }, chapterText: 'text', earlier: [] });
+    assert.match(text, /run it the way an interviewer would/, kind);
+    assert.match(text, /explaining things clearly out loud/, kind);
+  }
+});
+
 test('child environment drops API keys and Claude Code session variables', () => {
   const env = childEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'x', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', HOME: '/h' });
   assert.deepEqual(env, { PATH: '/bin', HOME: '/h' });

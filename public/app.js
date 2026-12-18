@@ -237,6 +237,13 @@ function HowItWorks() {
 }
 
 // ---------- book ----------
+// Keys match STRICTNESS in server/prompts.js, in the same order.
+const STRICTNESS_ABOUT = {
+  supportive: 'Reads your answers for meaning. The right idea in other words counts, and the session moves on once the idea is there.',
+  exacting: 'Holds every answer to the precise term, the full mechanism and the edge cases. Vague answers go back to you, and hints come only after a second try.',
+  interviewer: 'Exacting, and questions run like an interview: follow-ups while you answer, no help until you finish, then a debrief and another try.',
+};
+
 function BookPage({ id }) {
   const { data: book, reload, error } = useLoad(() => api('GET', `/api/books/${id}`), [id]);
   const working = book && ['mapping', 'imported'].includes(book.status);
@@ -283,6 +290,17 @@ function BookPage({ id }) {
           <p style="margin: 0">${book.overview.big_picture}</p>
           ${book.overview.outcomes?.length > 0 && html`<h3>By the end you will be able to</h3>
             <ul class="outcomes">${book.overview.outcomes.map((o) => html`<li>${o}</li>`)}</ul>`}`}
+      </section>
+
+      <section class="panel">
+        <h2>How the tutor judges your answers</h2>
+        <p class="sub">Changes apply from the next message, in open sessions too.</p>
+        <label class="field">Strictness<span class="hint">${STRICTNESS_ABOUT[book.strictness] ?? STRICTNESS_ABOUT.supportive}</span>
+          <select value=${book.strictness || 'supportive'} onChange=${(e) => act(() => api('PATCH', `/api/books/${id}`, { strictness: e.target.value }))}>
+            ${Object.keys(STRICTNESS_ABOUT).map((k) => html`<option value=${k}>${k[0].toUpperCase() + k.slice(1)}</option>`)}
+          </select></label>
+        <label class="check" style="margin-top: 14px"><input type="checkbox" checked=${!!book.coach_delivery} onChange=${(e) => act(() => api('PATCH', `/api/books/${id}`, { coach_delivery: e.target.checked }))} />
+          <span>Coach how I explain<br /><span class="hint">After longer answers the tutor also says how the answer came across: whether the point came first, whether it was easy to follow and the right length, and what words the listener would not know. Then you say it again.</span></span></label>
       </section>
 
       <section class="panel">

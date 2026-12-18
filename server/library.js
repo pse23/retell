@@ -6,7 +6,7 @@ import { readChapterText, bookDir, sourceFile } from './ingest/index.js';
 import { pool } from './claude.js';
 import { log, withContext, annotate, emitCanonical, clip, seconds } from './log.js';
 import { performance } from 'node:perf_hooks';
-import { MAP_SYSTEM, MAP_SCHEMA, mapPrompt, PLAN_SYSTEM, PLAN_SCHEMA, planPrompt, OUTLINE_SYSTEM, OUTLINE_SCHEMA, outlinePrompt, outlineText } from './prompts.js';
+import { MAP_SYSTEM, MAP_SCHEMA, mapPrompt, PLAN_SYSTEM, PLAN_SCHEMA, planPrompt, OUTLINE_SYSTEM, OUTLINE_SCHEMA, outlinePrompt, outlineText, STRICTNESS } from './prompts.js';
 
 const parse = (s) => {
   if (!s) return null;
@@ -66,6 +66,11 @@ export function createLibrary({ db, dataDir, runClaude, cwd }) {
     if (typeof patch.goal === 'string') { fields.push('goal = ?'); values.push(patch.goal.trim().slice(0, 2000)); }
     if (typeof patch.title === 'string' && patch.title.trim()) { fields.push('title = ?'); values.push(patch.title.trim().slice(0, 300)); }
     if (patch.status === 'shelved' || patch.status === 'ready') { fields.push('status = ?'); values.push(patch.status); }
+    if (patch.strictness !== undefined) {
+      if (!STRICTNESS.includes(patch.strictness)) throw new HttpError(400, `strictness has to be one of: ${STRICTNESS.join(', ')}.`);
+      fields.push('strictness = ?'); values.push(patch.strictness);
+    }
+    if (patch.coach_delivery !== undefined) { fields.push('coach_delivery = ?'); values.push(patch.coach_delivery ? 1 : 0); }
     if (fields.length) db.prepare(`UPDATE books SET ${fields.join(', ')} WHERE id = ?`).run(...values, id);
     if (Number.isInteger(patch.queue_pos)) moveInQueue(id, patch.queue_pos);
     return getBook(id);

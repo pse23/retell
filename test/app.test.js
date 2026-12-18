@@ -413,6 +413,43 @@ test('finishing a session marks the chapter done', async () => {
   assert.match(late.last.error, /finished/);
 });
 
+test('cards from before the prefix rule get one: copied from the chapter, or named by the model', async () => {
+  const chapters = (await api('GET', `/api/books/${bookId}`)).body.chapters;
+  const ch4 = chapters.find((c) => c.seq === 4); // its cards use "Queues:"
+  const ch5 = chapters.find((c) => c.seq === 5); // no cards yet
+  const add = (chapterId, front, back, { origin = null, status = 'kept', exported = null, noteId = null } = {}) => Number(ctx.db.prepare(
+    "INSERT INTO cards (guid, book_id, chapter_id, kind, front, back, origin, status, exported_at, anki_note_id) VALUES (?, ?, ?, 'basic', ?, ?, ?, ?, ?, ?)",
+  ).run(`legacy${front.length}${status}${origin}`, bookId, chapterId, front, back, origin, status, exported, noteId).lastInsertRowid);
+  const sent = add(ch4.id, 'What does a full policy decide?', 'What happens to a new item.', { exported: '2026-01-01T00:00:00.000Z', noteId: 4242 });
+  const own = add(ch4.id, 'My own question?', 'Mine.', { origin: 'own' });
+  const dropped = add(ch4.id, 'An old discarded question?', 'Gone.', { status: 'discarded' });
+  const named = add(ch5.id, 'Why shed requests before the queue fills?', 'Work spent on a request that is dropped later is wasted.');
+  const giveaway = add(ch5.id, 'What is dropping requests on purpose called?', 'Load shedding');
+  const card = (id) => ctx.db.prepare('SELECT * FROM cards WHERE id = ?').get(id);
+
+  // Counting changes nothing. The card edited to "Edited front" earlier has no prefix either.
+  const p = (await api('GET', '/api/cards/prefix')).body;
+  assert.deepEqual(p, { cards: 4, chapters: 2, chapters_with_prefix: 1, chapters_to_name: 1 });
+  assert.equal(card(sent).front, 'What does a full policy decide?');
+
+  const r = await api('POST', '/api/cards/prefix');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body, { prefixed: 3, chapters: 2, named: 1, giveaway: 1, failed_chapters: 0, left: 1 });
+  // A sent card is queued again so its Anki note gets the new front, and keeps its note id.
+  assert.equal(card(sent).front, 'Queues: What does a full policy decide?');
+  assert.equal(card(sent).exported_at, null);
+  assert.equal(card(sent).anki_note_id, 4242);
+  assert.equal(card(named).front, 'Load Shedding: Why shed requests before the queue fills?');
+  assert.equal(card(giveaway).front, 'What is dropping requests on purpose called?');
+  assert.equal(card(own).front, 'My own question?');
+  assert.equal(card(dropped).front, 'An old discarded question?');
+
+  // A second run copies the chapter's new prefix and still leaves the giveaway alone.
+  assert.deepEqual((await api('GET', '/api/cards/prefix')).body, { cards: 1, chapters: 1, chapters_with_prefix: 1, chapters_to_name: 0 });
+  assert.deepEqual((await api('POST', '/api/cards/prefix')).body, { prefixed: 0, chapters: 1, named: 0, giveaway: 1, failed_chapters: 0, left: 1 });
+  assert.ok(logLines.some((l) => / info cards_prefixed prefixed=3 chapters=2 named=1 giveaway=1 failed_chapters=0/.test(l)), 'prefix log line');
+});
+
 test('settings validate numbers and ignore unknown keys', async () => {
   const bad = await api('PUT', '/api/settings', { anki_sync: 'lots' });
   assert.equal(bad.status, 400);
@@ -605,6 +642,23 @@ test('a topic: an outline instead of text, and sessions taught from it', async (
   assert.equal(s.checklist.length, 2);
   const first = await turn(s.id);
   assert.match(first.streamed, /\(no chapter\)/);
+
+  // Strictness and delivery coaching are set per book and reach an open
+  // session's prompt on its next turn.
+  const sys = () => fs.readFileSync(path.join(dataDir, 'sessions', String(s.id), 'system.md'), 'utf8');
+  assert.equal(book.strictness, 'supportive');
+  assert.equal(book.coach_delivery, 0);
+  assert.match(sys(), /Read for meaning, not wording/);
+  assert.equal((await api('PATCH', `/api/books/${book.id}`, { strictness: 'harsh' })).status, 400);
+  const tuned = (await api('PATCH', `/api/books/${book.id}`, { strictness: 'interviewer', coach_delivery: true })).body;
+  assert.equal(tuned.strictness, 'interviewer');
+  assert.equal(tuned.coach_delivery, 1);
+  await turn(s.id, 'An answer.');
+  assert.match(sys(), /Credit an answer only when it is correct, complete and precise/);
+  assert.doesNotMatch(sys(), /Read for meaning, not wording/);
+  assert.match(sys(), /run it the way an interviewer would/);
+  assert.match(sys(), /practising explaining things clearly out loud/);
+  assert.equal((await api('PATCH', `/api/books/${book.id}`, { coach_delivery: false })).body.coach_delivery, 0);
   await api('POST', `/api/sessions/${s.id}/close`, { markDone: false });
 
   const blank = await api('POST', '/api/books/topic', { topic: '   ' });

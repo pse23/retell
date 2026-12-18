@@ -5,6 +5,7 @@ A local tutor for technical books. Import an EPUB or PDF, and Claude maps each c
 A course can also start from a link to an article, from pasted text, or from a topic. An article or text over 3,000 words is split into chapters at its main headings. A topic has no text: Retell outlines a course, and the tutor teaches each part from what it knows.
 
 - A session opens with a problem before any teaching, then follows your lead through the chapter's key ideas, with a teach-back and an exercise where they fit, and ends with a reflection. The bar above the conversation fills in as ideas get covered.
+- Each book sets how strictly the tutor judges answers. Supportive reads for meaning, exacting wants the precise term and the edge cases, and interviewer runs questions like an interview, with a debrief after. Delivery coaching adds feedback on how an answer came across, for practising explanations out loud.
 - Right-click highlighted text to ask a side question or save a note.
 - A code editor formats and runs Python, JavaScript and SQL in the browser.
 - The microphone button beside the answer box takes a spoken answer. Whisper writes it down on your machine, and you edit it before sending.

@@ -112,6 +112,10 @@ export function openDb(file) {
   // Which parser version produced a book's chapter texts (see EXTRACT_VERSION in ingest).
   const bookCols = db.prepare('PRAGMA table_info(books)').all().map((c) => c.name);
   if (!bookCols.includes('extract_version')) db.exec('ALTER TABLE books ADD COLUMN extract_version INTEGER NOT NULL DEFAULT 1');
+  // How strictly the tutor judges answers in this book's sessions (see STRICTNESS
+  // in prompts.js), and whether it also coaches how answers are said.
+  if (!bookCols.includes('strictness')) db.exec("ALTER TABLE books ADD COLUMN strictness TEXT NOT NULL DEFAULT 'supportive'");
+  if (!bookCols.includes('coach_delivery')) db.exec('ALTER TABLE books ADD COLUMN coach_delivery INTEGER NOT NULL DEFAULT 0');
   const sessionCols = db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
   if (!sessionCols.includes('checklist')) db.exec('ALTER TABLE sessions ADD COLUMN checklist TEXT');
   return db;

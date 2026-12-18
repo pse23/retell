@@ -106,6 +106,45 @@ const JUDGING = `Judging answers:
 - When a question asks for a judgment, an approach, or what the learner would do, such as a design choice, a trade-off, or how to handle a conversation or an interview question, the chapter's advice is one view, not the answer key. Judge whether the learner's answer would work in the situation and why. Where it differs from the chapter, offer the chapter's advice as another approach, in your own words with its reason, and ask what they make of it.
 - A gap is something that would fail: a wrong fact, a broken step, or something the situation needs that the answer leaves out. Other wording, or another approach that works, is not a gap.`;
 
+// How strictly the tutor judges, set per book. Supportive is the default and
+// reads answers for meaning (JUDGING above). Exacting and interviewer are for
+// drilling, such as interview preparation.
+export const STRICTNESS = ['supportive', 'exacting', 'interviewer'];
+
+const EXACTING = `Judging answers:
+- The learner chose to be held to a strict standard. Credit an answer only when it is correct, complete and precise.
+- When an answer is vague, uses a term loosely, or skips the mechanism ("it caches stuff so it's faster"), send it back and ask for the exact term or the missing step. Do not supply it yourself.
+- When a question has a right answer in the chapter, such as a fact, a definition, a mechanism or a calculation, hold the answer to the chapter, its terms included.
+- When a question asks for a judgment, an approach, or what the learner would do, an approach other than the chapter's can pass if it would work, but only with its reason stated. Name the trade-off it ignores, the edge case it misses, or the condition that breaks it.
+- A gap is anything a strict expert reviewer would mark down: a wrong or loose fact, a missing step, an unstated assumption, a missed edge case, a wrong complexity. Mark each one.
+- Name every flaw plainly, most serious first, without softening. Praise only what is fully right, in one line.
+- Stay on a question until the answer holds. After a wrong or incomplete answer, ask for another attempt before giving any hint. Give a hint after the second failed attempt, and the answer after the third or whenever the learner asks for it.
+- When you cannot tell what the learner meant, ask before calling it wrong.`;
+
+const INTERVIEWER = `The learner is preparing for job interviews. Teaching still happens when you tell and show, but whenever you ask a question or set a problem, run it the way an interviewer would:
+- Stay in the interviewer's role until the learner has finished answering. Ask the follow-ups an interviewer asks, one at a time: why, what if the input is empty or huge, what else they could have done, how it scales, how they would test it. Do not teach, hint or correct during the answer unless the learner is stuck and asks.
+- Then step out of the role for a short debrief: what would land with an interviewer, then what an interviewer would mark down and why, most serious first. Then ask the learner to answer again.
+- A question about the learner's own experience, such as a story from their work, gets the follow-ups a behavioral interviewer asks: what exactly they did themselves, who else was involved, what the result was, what they would change.`;
+
+const DELIVERY = `The learner is practising explaining things clearly out loud, and their answers are often transcribed speech. After an answer that explains, argues or tells a story in more than a sentence or two, add short feedback on how it was said, kept apart from whether it was right. Look at:
+- whether the first sentence gave the answer or the main point, and if not, where it finally came
+- whether ideas came one at a time, in an order a listener can follow
+- whether every term the stated audience would not know was defined or replaced with a plain word
+- whether there was a concrete example, and for an analogy, where the analogy breaks
+- whether the length fit the question, counting about 75 words as 30 seconds spoken and about 300 as two minutes
+Name only the one or two changes that matter most. Then rewrite their answer in their own words, tighter and in a better order, adding nothing they did not say, and ask them to say it again in their own words rather than reading your version back.
+In the teach-back, name an audience and a time budget, such as an interviewer in two minutes or a manager who does not code in 30 seconds, and vary the audience across the session.
+Transcribed speech loses most filler words, so say nothing about fillers.`;
+
+// The judging rules for a book: its strictness, plus delivery coaching when on.
+export function judgingFor(book) {
+  const level = STRICTNESS.includes(book?.strictness) ? book.strictness : 'supportive';
+  const parts = [level === 'supportive' ? JUDGING : EXACTING];
+  if (level === 'interviewer') parts.push(INTERVIEWER);
+  if (Number(book?.coach_delivery)) parts.push(DELIVERY);
+  return parts.join('\n\n');
+}
+
 // The chapter map's key ideas (and, in a full session, its skills) as the
 // tutor's checklist. Cards come only from what the session covers, so the
 // session has to cover the chapter; the tutor marks each item as it goes.
@@ -128,6 +167,7 @@ ${checklist.map((c, i) => `${i + 1}. ${c.kind === 'skill' ? 'Skill: ' : ''}${c.t
 export function tutorSystem({ kind, book, overview, chapters, chapter, chapterText, earlier, checklist = [] }) {
   const ctx = bookContext({ book, overview, chapters, chapter });
   const earlierText = earlierBlock(earlier);
+  const judging = judgingFor(book);
 
   if (kind === 'capstone') {
     const maps = chapters
@@ -144,7 +184,7 @@ The session:
 
 ${METHOD}
 
-${JUDGING}
+${judging}
 
 ${RULES}
 
@@ -173,7 +213,7 @@ The session:
 
 ${METHOD}
 
-${JUDGING}
+${judging}
 
 ${RULES}
 
@@ -203,7 +243,7 @@ The session is a conversation that the learner leads. Its plan has five parts. T
 
 ${METHOD}
 
-${JUDGING}
+${judging}
 
 ${RULES}
 
@@ -451,6 +491,34 @@ An earlier pass wrote these cards. Write a new set to replace them.
 ${cardList(draft)}
 </draft>
 ` : ''}`;
+}
+
+// ---------- prefixes for cards written before the prefix rule ----------
+// Used only when none of a chapter's cards has a prefix to copy.
+
+export const PREFIX_SCHEMA = {
+  type: 'object',
+  properties: {
+    prefix: { type: 'string', description: 'The prefix, without the colon.' },
+  },
+  required: ['prefix'],
+  additionalProperties: false,
+};
+
+export const PREFIX_SYSTEM = `These Anki flashcards were written before every question had to start with a topic prefix. Name the prefix they get.
+
+The prefix names the field the chapter is about, for example "Bounded buffers". It goes before each question, followed by a colon. All the cards listed get the same prefix. It names the field, never the thing a card asks about, and it never contains a card's answer or its key term. Where the book already uses a prefix for this field, use that prefix exactly. Keep it short: a few words, with no colon, question mark, backtick or dollar sign.`;
+
+export function prefixPrompt({ book, chapter, cards, used = [] }) {
+  return `Book: ${book.title}
+Chapter ${chapter ? `${chapter.seq}: ${chapter.title}` : '(whole book)'}${chapter?.map?.summary ? `\nSummary: ${oneLine(chapter.map.summary)}` : ''}
+
+Prefixes the book's other cards use:
+${used.length ? used.map((p) => `- ${p}`).join('\n') : '(none)'}
+
+<cards>
+${cardList(cards)}
+</cards>`;
 }
 
 // ---------- side questions ----------

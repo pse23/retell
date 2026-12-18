@@ -29,15 +29,28 @@ export function splitFront(front) {
   return { prefix: m ? m[1].trim() : null, question: rest.replace(/```[\s\S]*?```/g, ' ').trim() };
 }
 
-// One list of problems per card, in order; an empty list means the card passed.
-// The chapter's prefix is the one most cards in the batch use.
-export function checkCards(cards) {
+// The prefix most of these cards use, or null when none has one.
+export function mainPrefix(cards) {
   const counts = new Map();
   for (const c of cards) {
     const { prefix } = splitFront(c.front);
     if (prefix) counts.set(prefix, (counts.get(prefix) || 0) + 1);
   }
-  const chapterPrefix = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+// A short answer whose every word is already in the prefix is read, not recalled.
+export function prefixGivesAway(prefix, back) {
+  const answer = stems(back);
+  if (!answer.length || answer.length > 4) return false;
+  const inPrefix = new Set(stems(prefix));
+  return answer.every((w) => inPrefix.has(w));
+}
+
+// One list of problems per card, in order; an empty list means the card passed.
+// The chapter's prefix is the one most cards in the batch use.
+export function checkCards(cards) {
+  const chapterPrefix = mainPrefix(cards);
 
   return cards.map((c) => {
     const problems = [];
@@ -54,9 +67,8 @@ export function checkCards(cards) {
     // With "or" in the question, that is a this-or-that question.
     const answer = stems(back);
     const short = answer.length > 0 && answer.length <= 4;
-    const inPrefix = new Set(stems(prefix ?? ''));
     const inQuestion = new Set(stems(question));
-    if (short && prefix && answer.every((w) => inPrefix.has(w))) problems.push('prefix gives the answer away');
+    if (prefix && prefixGivesAway(prefix, back)) problems.push('prefix gives the answer away');
     else if (short && answer.every((w) => inQuestion.has(w))) problems.push(/\bor\b/i.test(question) ? 'this-or-that question' : 'answer appears in the question');
     return problems;
   });
