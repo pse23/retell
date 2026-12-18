@@ -6,6 +6,7 @@ A course can also start from a link to an article, from pasted text, or from a t
 
 - A session opens with a problem before any teaching, then follows your lead through the chapter's key ideas, with a teach-back and an exercise where they fit, and ends with a reflection. The bar above the conversation fills in as ideas get covered.
 - Each book sets how strictly the tutor judges answers. Supportive reads for meaning, exacting wants the precise term and the edge cases, and interviewer runs questions like an interview, with a debrief after. Delivery coaching adds feedback on how an answer came across, for practising explanations out loud.
+- The calendar holds days you plan yourself: a chapter, or something else such as a practice problem. Past days show the sessions you had and the cards you kept.
 - Right-click highlighted text to ask a side question or save a note.
 - A code editor formats and runs Python, JavaScript and SQL in the browser.
 - The microphone button beside the answer box takes a spoken answer. Whisper writes it down on your machine, and you edit it before sending.

@@ -8,6 +8,7 @@ import { createLibrary } from './library.js';
 import { createSessions } from './sessions.js';
 import { createNotes } from './notes.js';
 import { createPrefixes } from './prefixes.js';
+import { createCalendar } from './calendar.js';
 import { runClaude as realRunClaude, cliVersion, ClaudeError } from './claude.js';
 import { runOpenAI } from './backends/openai.js';
 import { runCommand } from './backends/command.js';
@@ -114,6 +115,7 @@ export function createApp({
   const sessions = createSessions({ db, dataDir, runClaude: claude, library, cwd });
   const notes = createNotes({ db, dataDir, runClaude: claude, library, cwd });
   const prefixes = createPrefixes({ db, runClaude: claude, library, cwd });
+  const calendar = createCalendar({ db, library });
   const speech = createSpeech({ model: whisperModel, cacheDir: path.join(dataDir, 'models'), load: loadWhisper });
 
   // Books whose chapter texts came from an older parser are rebuilt from their
@@ -513,6 +515,15 @@ export function createApp({
   // Start a background sync (or join the one running) and report its state.
   app.post('/api/anki/sync', wrap(() => syncer.start('button')));
   app.get('/api/anki/sync', wrap(() => syncer.status()));
+
+  // ----- calendar -----
+  // Plans are by local day (YYYY-MM-DD); history is by instant, sorted into
+  // days by the browser.
+  app.get('/api/plans', wrap((req) => calendar.list(req.query.from, req.query.to)));
+  app.post('/api/plans', wrap((req) => calendar.add(req.body ?? {})));
+  app.patch('/api/plans/:id', wrap((req) => calendar.update(Number(req.params.id), req.body ?? {})));
+  app.delete('/api/plans/:id', wrap((req) => { calendar.remove(Number(req.params.id)); return { ok: true }; }));
+  app.get('/api/history', wrap((req) => calendar.history(req.query.start, req.query.end)));
 
   // ----- recent sessions -----
   app.get('/api/sessions', wrap(() => db.prepare(`

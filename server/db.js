@@ -77,6 +77,18 @@ CREATE TABLE IF NOT EXISTS notes (
   answer TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+-- Days you planned by hand (see calendar.js): a chapter, a book's whole-book
+-- session, or a task of your own. day is the browser's local date, YYYY-MM-DD.
+CREATE TABLE IF NOT EXISTS plan_items (
+  id INTEGER PRIMARY KEY,
+  day TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  book_id INTEGER REFERENCES books(id) ON DELETE CASCADE,
+  chapter_id INTEGER REFERENCES chapters(id) ON DELETE CASCADE,
+  text TEXT NOT NULL DEFAULT '',
+  done_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -85,6 +97,7 @@ CREATE INDEX IF NOT EXISTS idx_chapters_book ON chapters(book_id, seq);
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_cards_book ON cards(book_id, status);
 CREATE INDEX IF NOT EXISTS idx_notes_book ON notes(book_id, chapter_id, id);
+CREATE INDEX IF NOT EXISTS idx_plan_day ON plan_items(day, id);
 `;
 
 export const DEFAULT_SETTINGS = {

@@ -8,6 +8,7 @@ import { Highlights, NotesPanel, NoteItem } from './notes.js';
 import { FigureLayer } from './figures.js';
 import { CodePanel, highlightCodeIn } from './code.js';
 import { useVoice, canRecord } from './voice.js';
+import { CalendarPage, TodayPanel } from './calendar.js';
 
 // ---------- routing ----------
 function useRoute() {
@@ -27,6 +28,7 @@ function Top({ route }) {
     <a class="brand" href="#/" aria-label="Retell, your library">${Icon.brand}<span>Retell</span></a>
     <nav aria-label="Main">
       <a href="#/" aria-current=${cur('library')}>Library</a>
+      <a href="#/calendar" aria-current=${cur('calendar')}>Calendar</a>
       <a href="#/cards" aria-current=${cur('cards')}>Cards</a>
       <a href="#/notes" aria-current=${cur('notes')}>Notes</a>
       <a href="#/settings" aria-current=${cur('settings')}>Settings</a>
@@ -219,7 +221,7 @@ function LibraryPage() {
       ${rest.length > 0 && html`<h2 style="margin: 12px 4px 0; font-size: 18px">Finished and shelved</h2>`}
       ${rest.map((b) => html`<${BookCard} key=${b.id} book=${b} index=${0} total=${1} onMove=${() => {}} reload=${reload} />`)}
     </div>
-    <aside class="stack"><${RecentSessions} /><${HowItWorks} /></aside>
+    <aside class="stack"><${TodayPanel} /><${RecentSessions} /><${HowItWorks} /></aside>
   </main>`;
 }
 
@@ -873,6 +875,7 @@ function App() {
   let page;
   if (route.name === 'book' && route.id) page = html`<${BookPage} id=${route.id} key=${route.id} />`;
   else if (route.name === 'session' && route.id) page = html`<${SessionPage} id=${route.id} key=${route.id} />`;
+  else if (route.name === 'calendar') page = html`<${CalendarPage} />`;
   else if (route.name === 'cards') page = html`<${CardsPage} />`;
   else if (route.name === 'notes') page = html`<${NotesPage} />`;
   else if (route.name === 'settings') page = html`<${SettingsPage} />`;

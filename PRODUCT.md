@@ -16,7 +16,7 @@ One person working through a backlog of technical books and textbooks, held as E
 
 ## Product Purpose
 
-Get through the backlog without reading each book linearly. Finish every book able to explain its ideas and do what it teaches. Pacing is the reader's own; the product does not set or compute a weekly target.
+Get through the backlog without reading each book linearly. Finish every book able to explain its ideas and do what it teaches. Pacing is the reader's own; the product does not set or compute a weekly target. The reader can put chapters and tasks of their own on days in a calendar, by hand.
 
 Success for a book: the user can explain its core ideas unprompted, can work the kind of problem it teaches, and has a deck of cards in Anki that keeps both alive.
 
@@ -36,6 +36,7 @@ A tutor that works from the book's own text, chapter by chapter, and turns each 
 - Import EPUB and PDF; split into chapters from the book's own table of contents or outline.
 - Per book: a chapter map (what each chapter teaches, what it lets you do) and a triage plan based on the user's goal for the book.
 - Time is not a product constraint. No weekly budgets, card caps or finish-date projections in code (user decision).
+- A calendar holds days the user plans by hand: chapters, a book's whole-book session, and tasks of their own, such as practice problems. It also shows what happened on past days: sessions, chapters finished, cards kept. The app never picks, suggests or projects a day, and a missed day is shown as it is, with no reminder (user decision).
 - Chat sessions with a tutor grounded in the chapter text: retrieval before explanation, explain-back, applied exercises.
 - Cards proposed from each session, reviewed by the user, exported to Anki.
 - No API keys by default. Book text is sent to Claude only through the user's own Claude Code login, during sessions and mapping, unless the user sets up another backend, which then receives it.

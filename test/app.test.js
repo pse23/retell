@@ -450,6 +450,72 @@ test('cards from before the prefix rule get one: copied from the chapter, or nam
   assert.ok(logLines.some((l) => / info cards_prefixed prefixed=3 chapters=2 named=1 giveaway=1 failed_chapters=0/.test(l)), 'prefix log line');
 });
 
+test('calendar: days planned by hand, and what happened, by instant', async () => {
+  const book = (await api('GET', `/api/books/${bookId}`)).body;
+  const todo = book.chapters.find((c) => c.status !== 'done' && c.triage !== 'skip');
+  const done = book.chapters.find((c) => c.status === 'done');
+  assert.ok(todo && done, 'the fixture book has a chapter to do and a finished one');
+
+  // A chapter, a finished chapter, the whole book, and a task of your own.
+  const a = (await api('POST', '/api/plans', { day: '2026-03-03', chapterId: todo.id })).body;
+  assert.deepEqual([a.day, a.kind, a.book_id, a.chapter_id, a.chapter_seq, a.done, a.session_open], ['2026-03-03', 'chapter', bookId, todo.id, todo.seq, false, false]);
+  assert.equal((await api('POST', '/api/plans', { day: '2026-03-02', chapterId: done.id })).body.done, true);
+  const whole = (await api('POST', '/api/plans', { day: '2026-03-03', bookId, capstone: true })).body;
+  assert.deepEqual([whole.kind, whole.chapter_id, whole.done], ['capstone', null, book.capstone_done]);
+  const task = (await api('POST', '/api/plans', { day: '2026-03-03', text: '  LRU cache   from a blank file ' })).body;
+  assert.deepEqual([task.kind, task.text, task.book_id, task.done], ['task', 'LRU cache from a blank file', null, false]);
+
+  // Listed by day, then in the order they were added.
+  const march = (await api('GET', '/api/plans?from=2026-03-01&to=2026-03-31')).body;
+  assert.deepEqual(march.map((p) => [p.day, p.kind]), [['2026-03-02', 'chapter'], ['2026-03-03', 'chapter'], ['2026-03-03', 'capstone'], ['2026-03-03', 'task']]);
+  assert.deepEqual((await api('GET', '/api/plans?from=2026-03-03&to=2026-03-03')).body.map((p) => p.id), [a.id, whole.id, task.id]);
+
+  // Tasks are ticked by hand; chapters are done when their session is. Anything can move.
+  assert.equal((await api('PATCH', `/api/plans/${task.id}`, { done: true })).body.done, true);
+  assert.equal((await api('PATCH', `/api/plans/${task.id}`, { done: false })).body.done, false);
+  assert.equal((await api('PATCH', `/api/plans/${a.id}`, { done: true })).status, 400);
+  assert.equal((await api('PATCH', `/api/plans/${a.id}`, { text: 'x' })).status, 400);
+  assert.equal((await api('PATCH', `/api/plans/${a.id}`, { day: '2026-03-05' })).body.day, '2026-03-05');
+  assert.equal((await api('PATCH', `/api/plans/${a.id}`, { day: '2026-3-5' })).status, 400);
+
+  for (const [body, status] of [
+    [{ day: '2026-02-30', text: 'x' }, 400],
+    [{ day: '18/12/2026', text: 'x' }, 400],
+    [{ text: 'x' }, 400],
+    [{ day: '2026-03-03', text: '   ' }, 400],
+    [{ day: '2026-03-03', text: 'x'.repeat(301) }, 400],
+    [{ day: '2026-03-03', chapterId: 999999 }, 404],
+    [{ day: '2026-03-03', bookId: 999999, capstone: true }, 404],
+  ]) assert.equal((await api('POST', '/api/plans', body)).status, status, JSON.stringify(body));
+  for (const q of ['from=2026-03-31&to=2026-03-01', 'from=2026-01-01&to=2027-06-01', 'from=2026-03-01', '']) {
+    assert.equal((await api('GET', `/api/plans?${q}`)).status, 400, q);
+  }
+
+  assert.deepEqual((await api('DELETE', `/api/plans/${task.id}`)).body, { ok: true });
+  assert.equal((await api('DELETE', `/api/plans/${task.id}`)).status, 404);
+  assert.equal((await api('PATCH', `/api/plans/${task.id}`, { done: true })).status, 404);
+
+  // Deleting a book takes its plans with it.
+  const spare = Number(ctx.db.prepare("INSERT INTO books (title, format, status) VALUES ('Spare', 'text', 'ready')").run().lastInsertRowid);
+  const sparePlan = (await api('POST', '/api/plans', { day: '2026-03-04', bookId: spare, capstone: true })).body;
+  await api('DELETE', `/api/books/${spare}`);
+  assert.equal((await api('PATCH', `/api/plans/${sparePlan.id}`, { day: '2026-03-06' })).status, 404);
+
+  // History: sessions with an answer, chapters finished and cards kept, by instant.
+  const now = Date.now();
+  const since = (from, to) => api('GET', `/api/history?start=${encodeURIComponent(new Date(from).toISOString())}&end=${encodeURIComponent(new Date(to).toISOString())}`);
+  const h = (await since(now - 864e5, now + 6e4)).body;
+  assert.ok(h.sessions.length > 0, 'sessions from earlier tests');
+  for (const s of h.sessions) assert.ok(s.session_id && s.at && s.book_title, JSON.stringify(s));
+  assert.ok(h.chapters.some((c) => c.id === done.id), 'the finished chapter');
+  const kept = ctx.db.prepare("SELECT COUNT(*) AS n FROM cards WHERE status = 'kept'").get().n;
+  assert.ok(kept > 0);
+  assert.equal(h.cards.reduce((n, c) => n + c.n, 0), kept);
+  assert.deepEqual((await since(now + 864e5, now + 2 * 864e5)).body, { sessions: [], chapters: [], cards: [] });
+  assert.equal((await api('GET', '/api/history?start=nope&end=nope')).status, 400);
+  assert.equal((await since(now, now - 1000)).status, 400);
+});
+
 test('settings validate numbers and ignore unknown keys', async () => {
   const bad = await api('PUT', '/api/settings', { anki_sync: 'lots' });
   assert.equal(bad.status, 400);
